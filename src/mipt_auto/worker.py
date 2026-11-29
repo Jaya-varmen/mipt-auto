@@ -162,7 +162,9 @@ class RunnerWorker(QThread):
                                     self.event.emit("log", "Вход выполнен автоматически.")
                             portal = Portal(page, config, self.report_event, self.control)
                             if opts.mode == "attestation_collect":
-                                collector = AttestationCollector(portal)
+                                collector = AttestationCollector(
+                                    portal, opts.data_dir / "attestation-diagnostic.json"
+                                )
                                 tasks = collector.collect_tasks()
                                 if opts.task_id:
                                     tasks = [task for task in tasks if task.task_id == opts.task_id]

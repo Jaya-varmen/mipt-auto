@@ -16,7 +16,7 @@ from .config import origin
 from .errors import AppError
 from .models import Task, normalize_title
 from .portal import one_visible
-from .storage import prepare_data_dir
+from .storage import prepare_data_dir, private_json
 
 
 ASSESSMENT_TITLE = "Промежуточная аттестация по модулю 1"
@@ -108,10 +108,12 @@ class ConditionBank:
 
 
 class AttestationCollector:
-    def __init__(self, portal):
+    def __init__(self, portal, diagnostic_path: Path | None = None):
         self.portal = portal
         self.page = portal.page
         self.config = portal.config
+        self.diagnostic_path = diagnostic_path
+        self.last_condition_diagnostic = {}
 
     def collect_tasks(self) -> list[Task]:
         if not self.config.course_url:
@@ -161,30 +163,59 @@ class AttestationCollector:
         return [tasks[number] for number in range(1, 9)]
 
     def condition_panel_text(self) -> str | None:
-        # На реальной платформе вкладка «Задание» не всегда содержит aria-controls.
-        # Содержимое читаем из самой видимой панели слева от редактора.
-        host = self.page.locator("web-component-trenajer")
-        scope = host if host.count() == 1 else self.page
-        candidates = scope.locator('[role="tabpanel"]').evaluate_all("""panels => {
+        # Панель может находиться и вне web-component-trenajer, и внутри Shadow DOM.
+        # Поэтому обходим всё дерево, но читаем только видимую панель задания.
+        result = self.page.evaluate("""() => {
+            const queryDeep = (root, selector) => {
+                const found = [...root.querySelectorAll(selector)];
+                for (const el of root.querySelectorAll('*')) {
+                    if (el.shadowRoot) found.push(...queryDeep(el.shadowRoot, selector));
+                }
+                return found;
+            };
             const visible = node => node.getClientRects().length &&
                 getComputedStyle(node).visibility !== 'hidden';
-            return panels.filter(visible).filter(panel => {
-                if (panel.querySelector('.monaco-editor') ||
-                    panel.id.endsWith('-content-output')) return false;
+            const panels = queryDeep(document, '[role="tabpanel"]');
+            const entries = panels.map(panel => {
                 const text = panel.innerText || '';
                 const root = panel.getRootNode();
-                const editor = [...root.querySelectorAll('.monaco-editor')].find(visible);
-                const editorX = editor?.getBoundingClientRect().left;
                 const label = panel.getAttribute('aria-labelledby');
                 const tab = label && (root.getElementById?.(label) ||
                     panel.ownerDocument.getElementById(label));
-                const namedTask = tab?.textContent?.trim() === 'Задание';
-                const hasStatementSections = /Входные данные|Выходные данные|Пример\\s*1/i.test(text);
-                const leftOfEditor = editorX === undefined ||
-                    panel.getBoundingClientRect().left < editorX;
-                return leftOfEditor && (namedTask || hasStatementSections);
-            }).map(panel => panel.innerText);
+                const namedTask = (tab?.textContent || '').trim() === 'Задание';
+                const namedOutput = (tab?.textContent || '').trim() === 'Вывод';
+                const input = /Входные\\s+данные/i.test(text);
+                const output = /Выходные\\s+данные/i.test(text);
+                const example = /Пример\\s*1/i.test(text);
+                const isOutputPanel = panel.id.endsWith('-content-output') || namedOutput;
+                const hasEditor = !!panel.querySelector('.monaco-editor');
+                const isVisible = !!visible(panel);
+                const isCandidate = isVisible && !isOutputPanel && !hasEditor &&
+                    text.trim().length >= 15 && (namedTask || input || output || example);
+                return {text, isCandidate, diagnostic: {
+                    visible: isVisible,
+                    length: text.length,
+                    named_task: namedTask,
+                    output_panel: isOutputPanel,
+                    has_editor: hasEditor,
+                    input_heading: input,
+                    output_heading: output,
+                    example_heading: example,
+                    candidate: isCandidate
+                }};
+            });
+            return {
+                candidates: entries.filter(entry => entry.isCandidate).map(entry => entry.text),
+                diagnostic: {
+                    panel_count: panels.length,
+                    panels: entries.slice(0, 20).map(entry => entry.diagnostic),
+                    panels_truncated: panels.length > 20,
+                    editor_count: queryDeep(document, '.monaco-editor').length
+                }
+            };
         }""")
+        self.last_condition_diagnostic = result["diagnostic"]
+        candidates = result["candidates"]
         if len(candidates) != 1:
             return None
         normalized = normalize_condition(candidates[0])
@@ -210,5 +241,12 @@ class AttestationCollector:
                 started = True
                 self.portal.notify("phase", f"{task.title}: попытка начата, читаю условие")
             if time.monotonic() >= deadline:
-                raise AppError("Условие не появилось за 30 секунд; отправки не было.")
+                diagnostic_note = ""
+                if self.diagnostic_path:
+                    try:
+                        private_json(self.diagnostic_path, self.last_condition_diagnostic)
+                        diagnostic_note = f" Диагностика: {self.diagnostic_path.resolve()}."
+                    except OSError:
+                        pass
+                raise AppError("Условие не появилось за 30 секунд; отправки не было." + diagnostic_note)
             self.page.wait_for_timeout(250)

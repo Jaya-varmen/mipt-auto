@@ -101,3 +101,22 @@ def test_reads_visible_statement_without_aria_controls(page, config):
     assert "История попыток" not in statement
     assert "Выходные данные проверки" not in statement
     assert "old code" not in statement
+
+
+@pytest.mark.browser
+def test_reads_statement_outside_editor_component(page, config):
+    # На портале условие может быть соседним блоком, а не потомком тренажёра.
+    page.set_content('''<div role="tabpanel" data-state="active">
+        Найдите сумму двух целых чисел.
+        <h3>Входные данные</h3><p>Даны a и b.</p>
+        <h3>Выходные данные</h3><p>Выведите результат в виде CASE i.</p>
+        </div><web-component-trenajer></web-component-trenajer>
+        <script>document.querySelector('web-component-trenajer')
+          .attachShadow({mode:'open'}).innerHTML =
+          '<div class="monaco-editor">print(42)</div>';</script>''')
+    collector = AttestationCollector(Portal(page, config))
+    statement = collector.condition_panel_text()
+    assert statement is not None and "CASE i" in statement
+    assert "print(42)" not in statement
+    assert collector.last_condition_diagnostic["panel_count"] == 1
+    assert "CASE i" not in str(collector.last_condition_diagnostic)
