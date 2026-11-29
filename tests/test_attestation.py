@@ -1,0 +1,76 @@
+import pytest
+
+from mipt_auto.attestation import AttestationCollector, ConditionBank, condition_hash, normalize_condition
+from mipt_auto.errors import AppError
+from mipt_auto.portal import Portal
+
+
+def test_condition_bank_keeps_small_output_differences_and_resumes(tmp_path):
+    path = tmp_path / "attestation-conditions.json"
+    bank = ConditionBank(path)
+    first = "Выведите сумму.\nФормат: a+b"
+    second = "Выведите сумму.\nФормат: a + b"
+    assert normalize_condition("\n  Выведите\u00a0сумму.  \n") == "  Выведите сумму.  "
+    assert condition_hash(first) != condition_hash(second)
+    assert condition_hash("Формат: a  b") != condition_hash("Формат: a b")
+
+    bank.add("python-8-9", "account-a", 1, "Задача 1", first)
+    bank.add("python-8-9", "account-b", 1, "Задача 1", first)
+    bank.add("python-8-9", "account-b", 2, "Задача 2", second)
+    assert bank.unique_count("python-8-9") == 2
+    assert ConditionBank(path).has("python-8-9", "account-a", 1)
+    assert not ConditionBank(path).has("python-10-11", "account-a", 1)
+    with pytest.raises(AppError, match="уже сохранено"):
+        bank.add("python-8-9", "account-a", 1, "Задача 1", first)
+
+
+def test_condition_bank_preserves_corrupt_file(tmp_path):
+    path = tmp_path / "attestation-conditions.json"
+    path.write_text("broken", encoding="utf-8")
+    with pytest.raises(AppError, match="не изменён"):
+        ConditionBank(path)
+    assert path.read_text(encoding="utf-8") == "broken"
+
+
+@pytest.mark.browser
+def test_collector_skips_tests_and_reads_statement_without_submitting(page, config, tmp_path):
+    config.course_url = config.base_url + "/assessment-course"
+    config.course_key = "python-8-9"
+    links = "".join(
+        f'<a href="/assessment-course/task/{i}">Задача промежуточной аттестации {i} '
+        '<span>обязательно</span></a>' for i in range(1, 9)
+    )
+    course = (
+        '<meta charset="utf-8"><details><summary>Промежуточная аттестация по модулю 1</summary><div>'
+        '<a href="/assessment-test/1">Тест промежуточной аттестации 1</a>'
+        '<a href="/assessment-test/2">Тест промежуточной аттестации 2</a>'
+        f'{links}</div></details>'
+    )
+    task_page = '''<meta charset="utf-8"><h2 class="title_course">Задача промежуточной аттестации 5</h2>
+        <button id="start">Начать попытку</button><div id="work"></div>
+        <script>
+          window.submissions = 0;
+          document.getElementById('start').onclick = () => {
+            document.getElementById('start').remove();
+            document.getElementById('work').attachShadow({mode:'open'}).innerHTML =
+              '<button role="tab" id="assignment" aria-selected="true" aria-controls="task-panel">Задание</button>' +
+              '<div role="tabpanel" id="task-panel" aria-labelledby="assignment">' +
+              '<p>Замените отрицательные числа нулями.</p>' +
+              '<h3>Выходные данные</h3><pre>Выведите числа  через пробел.</pre></div>' +
+              '<button id="submit">Проверить код</button>';
+            document.getElementById('work').shadowRoot.getElementById('submit').onclick = () => window.submissions++;
+          };
+        </script>'''
+    page.route("**/assessment-course", lambda route: route.fulfill(body=course, content_type="text/html"))
+    page.route("**/assessment-course/task/5", lambda route: route.fulfill(body=task_page, content_type="text/html"))
+
+    collector = AttestationCollector(Portal(page, config))
+    tasks = collector.collect_tasks()
+    assert [task.task_id for task in tasks] == [str(i) for i in range(1, 9)]
+    statement = collector.collect_one(tasks[4])
+    assert "Выходные данные" in statement
+    assert "числа  через пробел" in statement
+    assert page.evaluate("window.submissions") == 0
+    bank = ConditionBank(tmp_path / "attestation-conditions.json")
+    bank.add(config.course_key, "account-a", 5, tasks[4].title, statement)
+    assert bank.unique_count(config.course_key) == 1

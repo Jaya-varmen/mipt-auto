@@ -7,6 +7,7 @@ from PySide6.QtCore import QThread, Signal
 from playwright.sync_api import Error as PlaywrightError
 
 from .accounts import CredentialVault
+from .attestation import AttestationCollector, ConditionBank
 from .browser import account_session, browser_engine, return_to_portal
 from .config import load_config
 from .control import Cancelled, RunControl, TimingPolicy
@@ -38,6 +39,7 @@ class RunOptions:
     mode: str = "demo"
     task_id: str = ""
     config_path: Path = Path("config.local.json")
+    accounts_path: Path = Path("accounts.csv")
     solutions_path: Path = Path("solutions.local.json")
     data_dir: Path = Path("data")
     timing: TimingPolicy = field(default_factory=TimingPolicy)
@@ -113,10 +115,13 @@ class RunnerWorker(QThread):
             opts.timing.validate()
             if not opts.accounts:
                 raise AppError("Выберите хотя бы один аккаунт.")
-            if opts.mode not in {"demo", "read", "execute", "single"}:
+            if opts.mode not in {"demo", "read", "execute", "single", "attestation_collect"}:
                 raise AppError("Неизвестный режим запуска.")
             if opts.mode == "single" and (len(opts.accounts) != 1 or not opts.task_id):
                 raise AppError("Для теста укажите один аккаунт и ID задачи.")
+            if opts.mode == "attestation_collect" and opts.task_id and opts.task_id not in {
+                    str(number) for number in range(1, 9)}:
+                raise AppError("Номер задачи аттестации должен быть от 1 до 8.")
             with demo_server() if opts.mode == "demo" else nullcontext(None) as demo_url:
                 config = demo_config(demo_url, "chrome") if demo_url else load_config(opts.config_path)
                 if opts.mode in {"execute", "single"} and not config.execution:
@@ -130,19 +135,24 @@ class RunnerWorker(QThread):
                     library = SolutionLibrary.from_file(opts.solutions_path) if opts.mode in {"execute", "single"} else None
                 timing = (TimingPolicy(0, 0, post_input_min_seconds=0, post_input_max_seconds=0)
                           if demo_url and opts.fast_demo else opts.timing)
+                condition_bank = (ConditionBank(opts.data_dir / "attestation-conditions.json")
+                                  if opts.mode == "attestation_collect" else None)
                 with browser_engine(config, headless=opts.headless) as browser:
                     total_accepted = 0
                     total_completed = 0
                     total_missing = 0
                     total_rejected = 0
                     total_skipped_errors = 0
+                    total_conditions = 0
+                    total_existing_conditions = 0
+                    total_condition_errors = 0
                     for index, account in enumerate(opts.accounts):
                         self.control.check()
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"]})
                         with account_session(browser, config) as (context, page):
                             if not demo_url:
                                 message = prepare_login(context, page, account,
-                                                        CredentialVault(opts.config_path.parent / "accounts.csv"), self.control)
+                                                        CredentialVault(opts.accounts_path), self.control)
                                 ready = wait_for_automatic_login(context, page, self.control) if account.get("has_password") else None
                                 if ready is None:
                                     self.ask_user(f"{account['email']}\n{message}\nПосле возврата на платформу проверьте аккаунт и нажмите «Продолжить».", page)
@@ -151,6 +161,40 @@ class RunnerWorker(QThread):
                                     page = ready
                                     self.event.emit("log", "Вход выполнен автоматически.")
                             portal = Portal(page, config, self.report_event, self.control)
+                            if opts.mode == "attestation_collect":
+                                collector = AttestationCollector(portal)
+                                tasks = collector.collect_tasks()
+                                if opts.task_id:
+                                    tasks = [task for task in tasks if task.task_id == opts.task_id]
+                                self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": "Не собрано"}
+                                                          for t in tasks])
+                                for task_index, task in enumerate(tasks):
+                                    self.control.check()
+                                    self.event.emit("task", {"index": task_index + 1, "total": len(tasks),
+                                                             "id": task.task_id, "title": task.title})
+                                    number = int(task.task_id)
+                                    if condition_bank.has(config.course_key, account["id"], number):
+                                        total_existing_conditions += 1
+                                        self.event.emit("task_state", "Уже собрано — пропуск")
+                                        continue
+                                    try:
+                                        condition = collector.collect_one(task)
+                                        record, is_new = condition_bank.add(
+                                            config.course_key, account["id"], number, task.title, condition
+                                        )
+                                    except (AppError, PlaywrightError) as exc:
+                                        self.event.emit("task_state", "Ошибка сбора — ожидаю решения оператора")
+                                        if not self.ask_recovery(task, exc, page):
+                                            raise AppError("Сбор условий остановлен: браузер закрыт.") from None
+                                        total_condition_errors += 1
+                                        self.event.emit("task_state", "Пропущена после ошибки")
+                                        continue
+                                    total_conditions += 1
+                                    self.event.emit("task_state", "Условие сохранено")
+                                    self.event.emit("log", f"{task.title}: сохранено; "
+                                                    f"{'новый вариант' if is_new else 'вариант уже встречался'}; "
+                                                    f"отпечаток {record.fingerprint[:12]}.")
+                                continue
                             portal.navigate(lambda text: self.ask_user(text.replace("Enter", "«Продолжить»"), page))
                             self.control.check()
                             tasks = portal.collect_tasks()
@@ -211,10 +255,18 @@ class RunnerWorker(QThread):
                                             page, inspection=True,
                                         )
                                     raise AppError(f"{reason}. Повторной отправки нет.")
-                    self.completed.emit(
-                        f"Готово. Принято: {total_accepted}; уже выполнены: {total_completed}; "
-                        f"без решения: {total_missing}; отклонено: {total_rejected}; "
-                        f"пропущено после ошибки: {total_skipped_errors}.", True)
+                    if opts.mode == "attestation_collect":
+                        self.completed.emit(
+                            f"Сбор завершён. Новых записей: {total_conditions}; уже собраны: "
+                            f"{total_existing_conditions}; пропущены после ошибки: {total_condition_errors}; "
+                            f"уникальных условий для курса: {condition_bank.unique_count(config.course_key)}. "
+                            f"Файл: {condition_bank.path.resolve()}", True
+                        )
+                    else:
+                        self.completed.emit(
+                            f"Готово. Принято: {total_accepted}; уже выполнены: {total_completed}; "
+                            f"без решения: {total_missing}; отклонено: {total_rejected}; "
+                            f"пропущено после ошибки: {total_skipped_errors}.", True)
         except Cancelled:
             self.completed.emit("Остановлено оператором. Неопределённую отправку проверьте на сайте.", False)
         except AppError as exc:

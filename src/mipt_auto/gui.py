@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .accounts import AccountInput, CredentialVault, import_accounts, normalize_email, read_accounts_csv
+from .attestation import ConditionBank
 from .control import TimingPolicy
 from .course_profiles import COURSES, course_config_path
 from .errors import AppError
@@ -200,6 +201,7 @@ class MainWindow(QMainWindow):
         self.mode = QComboBox()
         self.mode.addItem("edu.mipt.ru · выполнение очереди", "execute")
         self.mode.addItem("edu.mipt.ru · просмотр задач", "read")
+        self.mode.addItem("edu.mipt.ru · собрать условия аттестации", "attestation_collect")
         self.mode.addItem("edu.mipt.ru · тест одной задачи", "single")
         self.mode.addItem("Локальная демонстрация", "demo")
         self.mode.setMinimumHeight(38)
@@ -233,14 +235,14 @@ class MainWindow(QMainWindow):
         self.solutions_button.setMinimumHeight(38)
         form.addWidget(self.solutions_button)
         form.addStretch()
-        explanation = QLabel(
+        self.explanation = QLabel(
             "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
             "затем открывается следующая задача. При ошибке или неизвестном результате "
             "проверьте браузер и нажмите «Продолжить после ошибки» для пропуска задачи."
         )
-        explanation.setWordWrap(True)
-        explanation.setObjectName("muted")
-        form.addWidget(explanation)
+        self.explanation.setWordWrap(True)
+        self.explanation.setObjectName("muted")
+        form.addWidget(self.explanation)
         top.addWidget(self.settings_box, 2)
         outer.addLayout(top)
 
@@ -415,9 +417,28 @@ class MainWindow(QMainWindow):
     def mode_changed(self):
         self.refresh_accounts()
         self.update_solution_label()
-        single = self.mode.currentData() == "single"
-        self.task_id_label.setVisible(single)
-        self.task_id_input.setVisible(single)
+        mode = self.mode.currentData()
+        self.task_id_label.setVisible(mode in {"single", "attestation_collect"})
+        self.task_id_input.setVisible(mode in {"single", "attestation_collect"})
+        self.task_id_label.setText("Номер задачи для проверки (1–8; пусто — все)"
+                                   if mode == "attestation_collect" else "ID задачи для теста")
+        self.task_id_input.setPlaceholderText("Например, 5" if mode == "attestation_collect"
+                                               else "Например, 1.1.5")
+        self.solutions_button.setVisible(mode != "attestation_collect")
+        if mode == "attestation_collect":
+            self.explanation.setText(
+                "Собираются только 8 задач с кодом; 2 теста пропускаются. "
+                "Для чтения условия может начаться 7-минутная попытка. "
+                "Код не вводится и не отправляется. Настройки задержки не применяются."
+            )
+            self.countdown_note.setText("сбор условий")
+        else:
+            self.explanation.setText(
+                "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
+                "затем открывается следующая задача. При ошибке или неизвестном результате "
+                "проверьте браузер и нажмите «Продолжить после ошибки» для пропуска задачи."
+            )
+            self.countdown_note.setText("до отправки")
 
     def course_changed(self):
         self.config_path = course_config_path(self.project_dir, self.selected_course(), sys.platform)
@@ -501,6 +522,17 @@ class MainWindow(QMainWindow):
         if self.mode.currentData() == "demo":
             self.solution_label.setText("Встроенная база: две задачи и один выполненный пример.")
             return
+        if self.mode.currentData() == "attestation_collect":
+            try:
+                bank = ConditionBank(self.data_dir / "attestation-conditions.json")
+                course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                self.solution_label.setText(
+                    f"Уникальных условий для выбранного курса: {bank.unique_count(course_key)}. "
+                    "База: data/attestation-conditions.json."
+                )
+            except AppError as exc:
+                self.solution_label.setText(str(exc))
+            return
         try:
             library = SolutionLibrary.from_file(self.solutions_path)
             course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
@@ -534,6 +566,10 @@ class MainWindow(QMainWindow):
             if not self.task_id_input.text().strip():
                 self.show_error("Укажите ID задачи, например 1.1.5.")
                 return
+        if mode == "attestation_collect" and self.task_id_input.text().strip() not in {
+                "", *(str(number) for number in range(1, 9))}:
+            self.show_error("Для проверки укажите номер задачи от 1 до 8 или оставьте поле пустым.")
+            return
         self.save_settings()
         self.current_task = None
         self.tasks_table.setRowCount(0)
@@ -541,7 +577,8 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self.prompt_label.hide()
         options = RunOptions(accounts=selected, mode=mode, task_id=self.task_id_input.text().strip(),
-                             config_path=self.config_path, solutions_path=self.solutions_path, data_dir=self.data_dir,
+                             config_path=self.config_path, accounts_path=self.project_dir / "accounts.csv",
+                             solutions_path=self.solutions_path, data_dir=self.data_dir,
                              timing=TimingPolicy(self.delay_min.value() * 60, self.delay_max.value() * 60),
                              fast_demo=self.fast_demo.isChecked())
         self.worker = RunnerWorker(options, self)
@@ -599,7 +636,7 @@ class MainWindow(QMainWindow):
                     break
             if value in {"accepted", "rejected", "Уже выполнена — пропуск",
                          "Нет решения в базе — пропуск", "Пропущена после ошибки",
-                         "Пропущена после проверки"}:
+                         "Пропущена после проверки", "Условие сохранено", "Уже собрано — пропуск"}:
                 self.progress.setValue(min(self.progress.maximum(), self.progress.value() + 1))
         elif kind == "delay":
             self.status.setText("Пауза перед вводом кода")
@@ -657,6 +694,7 @@ class MainWindow(QMainWindow):
         self.countdown.setText("—")
         self.prompt_label.hide()
         self.continue_button.setText("Продолжить после входа")
+        self.update_solution_label()
 
     def worker_finished(self):
         self.accounts_box.setEnabled(True)
