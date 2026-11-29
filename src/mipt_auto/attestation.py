@@ -175,9 +175,26 @@ class AttestationCollector:
             };
             const visible = node => node.getClientRects().length &&
                 getComputedStyle(node).visibility !== 'hidden';
+            const composedText = node => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    return node.textContent.trim() ? node.textContent : '';
+                }
+                if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+                    return [...node.childNodes].map(composedText).filter(Boolean).join('\\n');
+                }
+                if (node.nodeType !== Node.ELEMENT_NODE ||
+                    getComputedStyle(node).visibility === 'hidden') return '';
+                if (node.shadowRoot) return composedText(node.shadowRoot);
+                if (!visible(node)) return '';
+                // innerText не проходит сквозь Shadow DOM вложенных компонентов.
+                if (![...node.querySelectorAll('*')].some(el => el.shadowRoot)) {
+                    return node.innerText || '';
+                }
+                return [...node.childNodes].map(composedText).filter(Boolean).join('\\n');
+            };
             const panels = queryDeep(document, '[role="tabpanel"]');
             const entries = panels.map(panel => {
-                const text = panel.innerText || '';
+                const text = composedText(panel);
                 const root = panel.getRootNode();
                 const label = panel.getAttribute('aria-labelledby');
                 const tab = label && (root.getElementById?.(label) ||
@@ -195,6 +212,7 @@ class AttestationCollector:
                 return {text, isCandidate, diagnostic: {
                     visible: isVisible,
                     length: text.length,
+                    native_length: (panel.innerText || '').length,
                     named_task: namedTask,
                     output_panel: isOutputPanel,
                     has_editor: hasEditor,

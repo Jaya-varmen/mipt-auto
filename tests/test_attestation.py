@@ -120,3 +120,25 @@ def test_reads_statement_outside_editor_component(page, config):
     assert "print(42)" not in statement
     assert collector.last_condition_diagnostic["panel_count"] == 1
     assert "CASE i" not in str(collector.last_condition_diagnostic)
+
+
+@pytest.mark.browser
+def test_reads_statement_inside_nested_shadow_root(page, config):
+    page.set_content('''<div id="assignment" role="tab">Задание</div>
+        <div role="tabpanel" aria-labelledby="assignment">
+          <task-statement></task-statement>
+        </div><div class="monaco-editor">print(42)</div><script>
+        document.querySelector('task-statement').attachShadow({mode:'open'}).innerHTML = `
+          <article><p>Найдите сумму двух целых чисел.</p>
+            <h3>Входные данные</h3><p>Даны a и b.</p>
+            <h3>Выходные данные</h3><p>Выведите CASE i и результат.</p>
+            <pre>CASE 1\\n42</pre></article>`;
+        </script>''')
+    assert page.locator('[role="tabpanel"]').evaluate("panel => panel.innerText") == ""
+    collector = AttestationCollector(Portal(page, config))
+    statement = collector.condition_panel_text()
+    assert statement is not None
+    assert "Выведите CASE i и результат." in statement
+    assert "CASE 1\n42" in statement
+    assert "print(42)" not in statement
+    assert collector.last_condition_diagnostic["panels"][0]["native_length"] == 0
