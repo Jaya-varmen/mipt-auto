@@ -2,19 +2,20 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
+import time
 
 from PySide6.QtCore import QThread, Signal
 from playwright.sync_api import Error as PlaywrightError
 
 from .accounts import CredentialVault
 from .attestation import AttestationCollector, ConditionBank
-from .browser import account_session, browser_engine, return_to_portal
+from .browser import account_session, browser_engine
 from .config import load_config
 from .control import Cancelled, RunControl, TimingPolicy
 from .demo import demo_config, demo_server
 from .diagnostics import capture_editor_structure
 from .errors import AppError
-from .login import prepare_login, wait_for_automatic_login
+from .login import authenticated_page, prepare_login, wait_for_automatic_login
 from .models import Result, Solution, SolutionLibrary
 from .portal import Portal
 from .runner import run_sequence
@@ -50,6 +51,7 @@ class RunOptions:
 class RunnerWorker(QThread):
     event = Signal(str, object)
     needs_user = Signal(str, bool)
+    needs_login_retry = Signal(str)
     needs_recovery = Signal(str)
     completed = Signal(str, bool)
 
@@ -72,13 +74,20 @@ class RunnerWorker(QThread):
     def resume(self):
         self.resume_event.set()
 
-    def ask_user(self, message, page, *, inspection=False):
+    def ask_user(self, message, page, *, inspection=False, login_retry=False):
         self.control.check()
         self.resume_event.clear()
-        self.needs_user.emit(message, inspection)
+        if login_retry:
+            self.needs_login_retry.emit(message)
+        else:
+            self.needs_user.emit(message, inspection)
         while not self.resume_event.is_set():
             self.control.check()
-            page.wait_for_timeout(100)
+            if login_retry:
+                # OAuth может закрыть исходную вкладку, пока ждём кнопку в GUI.
+                time.sleep(0.1)
+            else:
+                page.wait_for_timeout(100)
         self.control.check()
         self.event.emit("resumed", None)
 
@@ -108,6 +117,29 @@ class RunnerWorker(QThread):
         self.control.check()
         self.event.emit("resumed", None)
         return True
+
+    def login_account(self, context, page, account, vault):
+        """После кнопки продолжения повторяем автоматические шаги в том же контексте."""
+        while True:
+            self.control.check()
+            ready = authenticated_page(context)
+            if ready is not None:
+                self.event.emit("log", "Вход на edu.mipt.ru подтверждён.")
+                return ready
+            message = prepare_login(context, page, account, vault, self.control)
+            ready = wait_for_automatic_login(
+                context, page, self.control,
+                timeout_seconds=20 if account.get("has_password") else 2,
+            )
+            if ready is not None:
+                self.event.emit("log", "Вход на edu.mipt.ru подтверждён.")
+                return ready
+            self.ask_user(
+                f"{account['email']}\n{message}\n"
+                "После нужного ручного шага нажмите «Продолжить вход»: "
+                "программа проверит страницу и продолжит сама.",
+                page, login_retry=True,
+            )
 
     def run(self):
         opts = self.options
@@ -151,15 +183,9 @@ class RunnerWorker(QThread):
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"]})
                         with account_session(browser, config) as (context, page):
                             if not demo_url:
-                                message = prepare_login(context, page, account,
-                                                        CredentialVault(opts.accounts_path), self.control)
-                                ready = wait_for_automatic_login(context, page, self.control) if account.get("has_password") else None
-                                if ready is None:
-                                    self.ask_user(f"{account['email']}\n{message}\nПосле возврата на платформу проверьте аккаунт и нажмите «Продолжить».", page)
-                                    page = return_to_portal(context, config)
-                                else:
-                                    page = ready
-                                    self.event.emit("log", "Вход выполнен автоматически.")
+                                page = self.login_account(
+                                    context, page, account, CredentialVault(opts.accounts_path)
+                                )
                             portal = Portal(page, config, self.report_event, self.control)
                             if opts.mode == "attestation_collect":
                                 collector = AttestationCollector(

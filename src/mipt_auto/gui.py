@@ -215,7 +215,7 @@ class MainWindow(QMainWindow):
         delays = QHBoxLayout()
         self.delay_min, self.delay_max = QSpinBox(), QSpinBox()
         for spin, initial in ((self.delay_min, 1), (self.delay_max, 4)):
-            spin.setRange(1, 4)
+            spin.setRange(0, 4)
             spin.setValue(initial)
             spin.setSuffix(" мин")
             spin.setMinimumHeight(38)
@@ -584,6 +584,7 @@ class MainWindow(QMainWindow):
         self.worker = RunnerWorker(options, self)
         self.worker.event.connect(self.handle_event)
         self.worker.needs_user.connect(self.request_user)
+        self.worker.needs_login_retry.connect(self.request_login_retry)
         self.worker.needs_recovery.connect(self.request_recovery)
         self.worker.completed.connect(self.run_completed)
         self.worker.finished.connect(self.worker_finished)
@@ -666,6 +667,13 @@ class MainWindow(QMainWindow):
         self.continue_button.setText("Закрыть браузер" if inspection else "Продолжить после входа")
         self.continue_button.setEnabled(True)
         self.status.setText("Ожидаю проверки браузера" if inspection else "Нужен ручной вход")
+
+    def request_login_retry(self, message):
+        self.prompt_label.setText(message)
+        self.prompt_label.show()
+        self.continue_button.setText("Продолжить вход")
+        self.continue_button.setEnabled(True)
+        self.status.setText("Ожидаю продолжения входа")
 
     def request_recovery(self, message):
         self.prompt_label.setText(message)

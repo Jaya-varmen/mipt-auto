@@ -38,6 +38,9 @@ def test_gui_selects_only_checked_accounts(app, tmp_path):
         assert [a["id"] for a in window.selected_accounts()] == [second]
         assert window.start_button.isEnabled()
         assert window.delay_min.value() == 1 and window.delay_max.value() == 4
+        window.delay_min.setValue(0)
+        window.delay_max.setValue(0)
+        assert (window.delay_min.value(), window.delay_max.value()) == (0, 0)
         window.delay_min.setValue(4)
         window.delay_max.setValue(2)
         assert window.delay_min.value() == 2
@@ -96,6 +99,17 @@ def test_gui_offers_continue_after_task_error(app, tmp_path):
         assert window.status.text() == "Ожидаю решения по ошибке"
         window.run_completed("Готово", True)
         assert window.continue_button.text() == "Продолжить после входа"
+    finally:
+        window.close()
+
+
+def test_gui_offers_automatic_login_retry(app, tmp_path):
+    window = MainWindow(project_dir=tmp_path)
+    try:
+        window.request_login_retry("Форма Leader ID ещё загружается")
+        assert window.continue_button.text() == "Продолжить вход"
+        assert window.continue_button.isEnabled()
+        assert window.status.text() == "Ожидаю продолжения входа"
     finally:
         window.close()
 
