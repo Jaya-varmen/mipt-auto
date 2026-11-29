@@ -161,20 +161,33 @@ class AttestationCollector:
         return [tasks[number] for number in range(1, 9)]
 
     def condition_panel_text(self) -> str | None:
-        tab = self.page.get_by_role("tab", name="Задание", exact=True).filter(visible=True)
-        if tab.count() != 1:
-            return None
-        if tab.get_attribute("aria-selected") == "false":
-            tab.click()
-        result = tab.evaluate("""tab => {
-            const id = tab.getAttribute('aria-controls');
-            const root = tab.getRootNode();
-            const panel = id && (root.getElementById?.(id) || tab.ownerDocument.getElementById(id));
-            if (!panel || panel.getAttribute('role') !== 'tabpanel' ||
-                !panel.getClientRects().length || panel.querySelector('.monaco-editor')) return null;
-            return panel.innerText;
+        # На реальной платформе вкладка «Задание» не всегда содержит aria-controls.
+        # Содержимое читаем из самой видимой панели слева от редактора.
+        host = self.page.locator("web-component-trenajer")
+        scope = host if host.count() == 1 else self.page
+        candidates = scope.locator('[role="tabpanel"]').evaluate_all("""panels => {
+            const visible = node => node.getClientRects().length &&
+                getComputedStyle(node).visibility !== 'hidden';
+            return panels.filter(visible).filter(panel => {
+                if (panel.querySelector('.monaco-editor') ||
+                    panel.id.endsWith('-content-output')) return false;
+                const text = panel.innerText || '';
+                const root = panel.getRootNode();
+                const editor = [...root.querySelectorAll('.monaco-editor')].find(visible);
+                const editorX = editor?.getBoundingClientRect().left;
+                const label = panel.getAttribute('aria-labelledby');
+                const tab = label && (root.getElementById?.(label) ||
+                    panel.ownerDocument.getElementById(label));
+                const namedTask = tab?.textContent?.trim() === 'Задание';
+                const hasStatementSections = /Входные данные|Выходные данные|Пример\\s*1/i.test(text);
+                const leftOfEditor = editorX === undefined ||
+                    panel.getBoundingClientRect().left < editorX;
+                return leftOfEditor && (namedTask || hasStatementSections);
+            }).map(panel => panel.innerText);
         }""")
-        normalized = normalize_condition(result or "")
+        if len(candidates) != 1:
+            return None
+        normalized = normalize_condition(candidates[0])
         return normalized if len(normalized) >= 15 else None
 
     def collect_one(self, task: Task) -> str:

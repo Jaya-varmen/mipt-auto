@@ -74,3 +74,30 @@ def test_collector_skips_tests_and_reads_statement_without_submitting(page, conf
     bank = ConditionBank(tmp_path / "attestation-conditions.json")
     bank.add(config.course_key, "account-a", 5, tasks[4].title, statement)
     assert bank.unique_count(config.course_key) == 1
+
+
+@pytest.mark.browser
+def test_reads_visible_statement_without_aria_controls(page, config):
+    # Реальная страница показывает условие, но у вкладки нет aria-controls.
+    page.set_content('''<web-component-trenajer></web-component-trenajer><script>
+      document.querySelector('web-component-trenajer').attachShadow({mode:'open'}).innerHTML = `
+        <style>:host {display:flex} .statement {width:50%} .monaco-editor {width:50%}</style>
+        <div class="statement"><button role="tab" aria-selected="true">Задание</button>
+          <div role="tabpanel" data-state="active">
+            Найдите сумму двух целых чисел.
+            <h3>Входные данные</h3><p>Даны a и b.</p>
+            <h3>Выходные данные</h3><p>Сначала выведите CASE i, затем результат.</p>
+          </div>
+          <div role="tabpanel" data-state="inactive" hidden>История попыток</div>
+        </div>
+        <div class="monaco-editor">print('old code')</div>
+        <div role="tabpanel" id="test-content-output">Выходные данные проверки</div>`;
+    </script>''')
+    collector = AttestationCollector(Portal(page, config))
+    statement = collector.condition_panel_text()
+    assert statement is not None
+    assert "Найдите сумму двух целых чисел." in statement
+    assert "CASE i" in statement
+    assert "История попыток" not in statement
+    assert "Выходные данные проверки" not in statement
+    assert "old code" not in statement
