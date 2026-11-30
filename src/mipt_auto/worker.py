@@ -10,6 +10,8 @@ from playwright.sync_api import Error as PlaywrightError
 
 from .accounts import CredentialVault
 from .attestation import AttestationCollector, ConditionBank
+from .attestation_runner import run_attestation
+from .attestation_solutions import AttestationSolutions, UnknownAttestationBank, unknown_path
 from .browser import account_session, browser_engine
 from .config import load_config
 from .control import Cancelled, RunControl, TimingPolicy
@@ -149,7 +151,7 @@ class RunnerWorker(QThread):
             opts.timing.validate()
             if not opts.accounts:
                 raise AppError("Выберите хотя бы один аккаунт.")
-            if opts.mode not in {"demo", "read", "execute", "single", "attestation_collect", "module_collect"}:
+            if opts.mode not in {"demo", "read", "execute", "single", "attestation_collect", "module_collect", "attestation_run"}:
                 raise AppError("Неизвестный режим запуска.")
             if opts.mode == "single" and (len(opts.accounts) != 1 or not opts.task_id):
                 raise AppError("Для теста укажите один аккаунт и ID задачи.")
@@ -160,7 +162,7 @@ class RunnerWorker(QThread):
                 raise AppError("ID задачи модуля должен выглядеть как 1.1.5.")
             with demo_server() if opts.mode == "demo" else nullcontext(None) as demo_url:
                 config = demo_config(demo_url, "chrome") if demo_url else load_config(opts.config_path)
-                if opts.mode in {"execute", "single"} and not config.execution:
+                if opts.mode in {"execute", "single", "attestation_run"} and not config.execution:
                     raise AppError("Профиль отправки ещё не проверен. Навигация доступна в режиме просмотра.")
                 if demo_url:
                     library = SolutionLibrary([
@@ -175,6 +177,14 @@ class RunnerWorker(QThread):
                                   if opts.mode == "attestation_collect" else
                                   ModuleConditionBank.for_course(opts.data_dir, config.course_key)
                                   if opts.mode == "module_collect" else None)
+                attestation_library = None
+                unknown_bank = None
+                if opts.mode == "attestation_run":
+                    known_conditions = ConditionBank.for_course(opts.data_dir, config.course_key)
+                    attestation_library = AttestationSolutions.ensure_template(
+                        opts.data_dir, config.course_key, known_conditions)
+                    unknown_bank = UnknownAttestationBank(
+                        unknown_path(opts.data_dir, config.course_key), config.course_key)
                 with browser_engine(config, headless=opts.headless) as browser:
                     total_accepted = 0
                     total_completed = 0
@@ -184,6 +194,7 @@ class RunnerWorker(QThread):
                     total_conditions = 0
                     total_existing_conditions = 0
                     total_condition_errors = 0
+                    attestation_reports = []
                     for index, account in enumerate(opts.accounts):
                         self.control.check()
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"]})
@@ -197,6 +208,26 @@ class RunnerWorker(QThread):
                                 transition_pause_range=(0.0, 2.0)
                                 if opts.mode in {"attestation_collect", "module_collect"} else None,
                             )
+                            if opts.mode == "attestation_run":
+                                collector = AttestationCollector(
+                                    portal, opts.data_dir / "attestation-diagnostic.json")
+                                tasks = collector.collect_tasks()
+                                self.event.emit("tasks", [{"id": t.task_id, "title": t.title,
+                                                           "status": t.status} for t in tasks])
+                                with Store(opts.data_dir, account_id=account["id"]) as store:
+                                    result = run_attestation(
+                                        portal, collector, tasks, attestation_library, unknown_bank,
+                                        store, self.control, timing, self.report_event,
+                                        on_error=lambda task, problem: self.ask_recovery(task, problem, page),
+                                    )
+                                attestation_reports.append(
+                                    f"{account['email']}: {result.points}/30 подтверждённых баллов; "
+                                    f"новых принятых: {result.accepted}; без решения: {result.missing}; "
+                                    f"отклонено: {result.rejected}")
+                                if result.stopped:
+                                    raise AppError("Прохождение ПА остановлено из-за неподтверждённого результата. "
+                                                   "Проверьте браузер перед новым запуском.")
+                                continue
                             if opts.mode in {"attestation_collect", "module_collect"}:
                                 if opts.mode == "attestation_collect":
                                     collector = AttestationCollector(
@@ -317,7 +348,11 @@ class RunnerWorker(QThread):
                                             page, inspection=True,
                                         )
                                     raise AppError(f"{reason}. Повторной отправки нет.")
-                    if opts.mode in {"attestation_collect", "module_collect"}:
+                    if opts.mode == "attestation_run":
+                        self.completed.emit(
+                            "Прохождение ПА завершено. " + " | ".join(attestation_reports) +
+                            f". Неизвестные условия: {unknown_bank.path.resolve()}", True)
+                    elif opts.mode in {"attestation_collect", "module_collect"}:
                         self.completed.emit(
                             f"Сбор завершён. Новых записей: {total_conditions}; уже собраны: "
                             f"{total_existing_conditions}; пропущены после ошибки: {total_condition_errors}; "

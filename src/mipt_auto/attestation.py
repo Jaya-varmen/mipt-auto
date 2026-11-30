@@ -201,7 +201,8 @@ class AttestationCollector:
                 self.portal.control.check()
             records = section.locator("a[href]").evaluate_all("""links => links.map(link => ({
                 title: link.innerText.replace(/\\s+/g, ' ').trim(),
-                href: link.getAttribute('href')
+                href: link.getAttribute('href'),
+                status: link.querySelector('svg.check_yes') ? 'completed' : 'unknown'
             }))""")
             tasks = {}
             for record in records:
@@ -215,7 +216,8 @@ class AttestationCollector:
                     raise AppError("Ссылка задачи аттестации ведёт вне выбранного курса.")
                 if number in tasks:
                     raise AppError(f"Найдено несколько ссылок для задачи аттестации {number}.")
-                tasks[number] = Task(str(number), f"Задача промежуточной аттестации {number}", url)
+                tasks[number] = Task(str(number), f"Задача промежуточной аттестации {number}",
+                                     url, record["status"])
             if set(tasks) == set(range(1, 9)):
                 break
             if time.monotonic() >= deadline:

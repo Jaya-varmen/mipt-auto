@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .accounts import AccountInput, CredentialVault, import_accounts, normalize_email, read_accounts_csv
 from .attestation import ConditionBank, attestation_bank_path
+from .attestation_solutions import AttestationSolutions, solution_path, unknown_path
 from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
@@ -206,6 +207,7 @@ class MainWindow(QMainWindow):
         self.mode.addItem("edu.mipt.ru · просмотр задач", "read")
         self.mode.addItem("edu.mipt.ru · собрать условия задач модуля", "module_collect")
         self.mode.addItem("edu.mipt.ru · собрать условия аттестации", "attestation_collect")
+        self.mode.addItem("edu.mipt.ru · пройти аттестацию", "attestation_run")
         self.mode.addItem("edu.mipt.ru · тест одной задачи", "single")
         self.mode.addItem("Локальная демонстрация", "demo")
         self.mode.setMinimumHeight(38)
@@ -439,14 +441,18 @@ class MainWindow(QMainWindow):
                                    if mode == "module_collect" else "ID задачи для теста")
         self.task_id_input.setPlaceholderText("Например, 5" if mode == "attestation_collect"
                                                else "Например, 1.1.5")
-        self.solutions_button.setVisible(mode not in {"attestation_collect", "module_collect"})
-        self.builtin_button.setVisible(mode not in {"attestation_collect", "module_collect"}
+        self.solutions_button.setVisible(mode not in {"attestation_collect", "module_collect", "attestation_run"})
+        self.builtin_button.setVisible(mode not in {"attestation_collect", "module_collect", "attestation_run"}
                                        and self.selected_course() in self.solution_overrides)
         self.explanation.setVisible(mode not in {"attestation_collect", "module_collect"})
         if mode == "attestation_collect":
             self.countdown_note.setText("сбор условий")
         elif mode == "module_collect":
             self.countdown_note.setText("сбор условий")
+        elif mode == "attestation_run":
+            self.explanation.setText("После 30 подтверждённых баллов задачи этого аккаунта прекращаются. "
+                                     "Условия без решения сохраняются отдельно и пропускаются.")
+            self.countdown_note.setText("до отправки")
         else:
             self.explanation.setText(
                 "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
@@ -575,6 +581,19 @@ class MainWindow(QMainWindow):
             except AppError as exc:
                 self.set_solution_status(str(exc), "error")
             return
+        if self.mode.currentData() == "attestation_run":
+            try:
+                course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                conditions = ConditionBank.for_course(self.data_dir, course_key)
+                library = AttestationSolutions.ensure_template(self.data_dir, course_key, conditions)
+                status = "ok" if library.ready_count() else "error"
+                self.set_solution_status(
+                    f"Решений ПА: {library.ready_count()} из {len(library.entries)}. "
+                    f"Свои дополнения: data/{solution_path(self.data_dir, course_key).name}. "
+                    f"Новые условия: data/{unknown_path(self.data_dir, course_key).name}.", status)
+            except AppError as exc:
+                self.set_solution_status(str(exc), "error")
+            return
         self.builtin_button.setVisible(self.selected_course() in self.solution_overrides)
         source = (f"Свой JSON: {self.solutions_path.name}"
                   if self.selected_course() in self.solution_overrides else "Встроенная база")
@@ -612,6 +631,17 @@ class MainWindow(QMainWindow):
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
                 if not any(key[0] == course_key for key in library.entries):
                     raise AppError("В выбранном JSON нет решений для этого курса.")
+            except AppError as exc:
+                self.update_solution_label()
+                self.show_error(str(exc))
+                return
+        if mode == "attestation_run":
+            try:
+                course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                conditions = ConditionBank.for_course(self.data_dir, course_key)
+                library = AttestationSolutions.ensure_template(self.data_dir, course_key, conditions)
+                if library.ready_count() == 0:
+                    raise AppError("В JSON аттестации нет ни одного заполненного решения. Добавьте код в поле code.")
             except AppError as exc:
                 self.update_solution_label()
                 self.show_error(str(exc))

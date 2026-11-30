@@ -441,8 +441,13 @@ class Portal:
     def verify_task(self, task: Task):
         self.ensure_origin()
         heading = one_visible(self.execution_locator("task_heading"), "название открытой задачи", timeout_ms=30000)
-        parsed = parse_task_title(heading.inner_text())
-        if not parsed or parsed[0] != task.task_id or normalize_title(parsed[1]) != normalize_title(task.title):
+        actual = heading.inner_text()
+        parsed = parse_task_title(actual)
+        ordinary = parsed and parsed[0] == task.task_id and normalize_title(parsed[1]) == normalize_title(task.title)
+        attestation = (task.task_id in {str(i) for i in range(1, 9)}
+                       and task.title == f"Задача промежуточной аттестации {task.task_id}"
+                       and normalize_title(actual) == normalize_title(task.title))
+        if not (ordinary or attestation):
             raise AppError("Открытая задача не совпадает с выбранным решением.")
 
     def attempt_state(self, timeout_seconds=15):
