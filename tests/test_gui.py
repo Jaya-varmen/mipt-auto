@@ -140,7 +140,7 @@ def test_gui_has_module_collection_mode(app, tmp_path):
         assert window.solutions_button.isHidden()
         assert "весь модуль" in window.task_id_label.text()
         assert "Код не вводится" in window.explanation.text()
-        assert "module-conditions.json" in window.solution_label.text()
+        assert "module-conditions-10-11.json" in window.solution_label.text()
     finally:
         window.close()
 

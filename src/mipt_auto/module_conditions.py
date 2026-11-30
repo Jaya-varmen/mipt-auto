@@ -9,6 +9,19 @@ from .errors import AppError
 from .models import Task
 
 
+MODULE_BANK_NAMES = {
+    "python-10-11": "module-conditions-10-11.json",
+    "python-8-9": "module-conditions-8-9.json",
+}
+
+
+def module_bank_path(data_dir: Path, course_key: str) -> Path:
+    try:
+        return Path(data_dir) / MODULE_BANK_NAMES[course_key]
+    except KeyError:
+        raise AppError("Неизвестный курс для базы условий модуля.") from None
+
+
 @dataclass(frozen=True)
 class ModuleConditionRecord:
     course_key: str
@@ -21,7 +34,23 @@ class ModuleConditionRecord:
 
 
 class ModuleConditionBank(ConditionBank):
-    """Одна запись на аккаунт и ID задачи; записи сохраняются по одной."""
+    """Одно условие на курс и ID задачи, независимо от аккаунта."""
+
+    @classmethod
+    def for_course(cls, data_dir: Path, course_key: str) -> "ModuleConditionBank":
+        path = module_bank_path(data_dir, course_key)
+        if path.exists():
+            return cls(path)
+        legacy_path = Path(data_dir) / "module-conditions.json"
+        legacy = cls(legacy_path)
+        bank = cls(path)
+        bank.records = [record.copy() for record in legacy.records
+                        if record["course_key"] == course_key]
+        try:
+            bank._save()
+        except OSError:
+            raise AppError("Не удалось создать базу условий курса; исходный файл сохранён.") from None
+        return bank
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -40,14 +69,17 @@ class ModuleConditionBank(ConditionBank):
                or not isinstance(record["task_id"], str) for record in self.records):
             raise AppError("База условий модуля повреждена; файл не изменён.")
 
-    def has(self, course_key: str, account_id: str, task_id: str) -> bool:
-        return any(r["course_key"] == course_key and r["account_id"] == account_id
-                   and r["task_id"] == task_id for r in self.records)
+    def has(self, course_key: str, task_id: str) -> bool:
+        return any(r["course_key"] == course_key and r["task_id"] == task_id
+                   for r in self.records)
+
+    def task_count(self, course_key: str) -> int:
+        return len({r["task_id"] for r in self.records if r["course_key"] == course_key})
 
     def add(self, course_key: str, account_id: str, task_id: str,
             title: str, condition: str) -> tuple[ModuleConditionRecord, bool]:
-        if self.has(course_key, account_id, task_id):
-            raise AppError("Условие этой задачи для аккаунта уже сохранено.")
+        if self.has(course_key, task_id):
+            raise AppError("Условие этой задачи для курса уже сохранено.")
         normalized = normalize_condition(condition)
         fingerprint = condition_hash(normalized)
         record = ModuleConditionRecord(course_key, account_id, task_id, title,

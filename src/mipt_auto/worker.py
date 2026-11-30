@@ -173,7 +173,7 @@ class RunnerWorker(QThread):
                           if demo_url and opts.fast_demo else opts.timing)
                 condition_bank = (ConditionBank(opts.data_dir / "attestation-conditions.json")
                                   if opts.mode == "attestation_collect" else
-                                  ModuleConditionBank(opts.data_dir / "module-conditions.json")
+                                  ModuleConditionBank.for_course(opts.data_dir, config.course_key)
                                   if opts.mode == "module_collect" else None)
                 with browser_engine(config, headless=opts.headless) as browser:
                     total_accepted = 0
@@ -219,7 +219,10 @@ class RunnerWorker(QThread):
                                     self.event.emit("task", {"index": task_index + 1, "total": len(tasks),
                                                              "id": task.task_id, "title": task.title})
                                     key = int(task.task_id) if opts.mode == "attestation_collect" else task.task_id
-                                    if condition_bank.has(config.course_key, account["id"], key):
+                                    already_collected = (condition_bank.has(config.course_key, key)
+                                                         if opts.mode == "module_collect" else
+                                                         condition_bank.has(config.course_key, account["id"], key))
+                                    if already_collected:
                                         total_existing_conditions += 1
                                         self.event.emit("task_state", "Уже собрано — пропуск")
                                         continue
@@ -240,6 +243,11 @@ class RunnerWorker(QThread):
                                     self.event.emit("log", f"{task.title}: сохранено; "
                                                     f"{'новый вариант' if is_new else 'вариант уже встречался'}; "
                                                     f"отпечаток {record.fingerprint[:12]}.")
+                                if opts.mode == "module_collect" and all(
+                                        condition_bank.has(config.course_key, task.task_id) for task in tasks):
+                                    self.event.emit("log", "Все найденные задачи курса уже собраны. "
+                                                    "Остальные аккаунты не нужны.")
+                                    break
                                 continue
                             portal.navigate(lambda text: self.ask_user(text.replace("Enter", "«Продолжить»"), page))
                             self.control.check()
@@ -309,7 +317,8 @@ class RunnerWorker(QThread):
                         self.completed.emit(
                             f"Сбор завершён. Новых записей: {total_conditions}; уже собраны: "
                             f"{total_existing_conditions}; пропущены после ошибки: {total_condition_errors}; "
-                            f"уникальных условий для курса: {condition_bank.unique_count(config.course_key)}. "
+                            f"собрано задач для курса: "
+                            f"{condition_bank.task_count(config.course_key) if opts.mode == 'module_collect' else condition_bank.unique_count(config.course_key)}. "
                             f"Файл: {condition_bank.path.resolve()}", True
                         )
                     else:
