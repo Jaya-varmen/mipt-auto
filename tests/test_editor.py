@@ -91,6 +91,35 @@ def test_editor_uses_input_outside_monaco_and_clicks_past_line_numbers(page, con
     assert page.locator('textarea.inputarea').input_value() == code
 
 
+def test_editor_replaces_existing_multiline_code_before_typing(page, config):
+    page.goto(config.base_url)
+    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+        <div class="view-lines" style="width:500px;height:180px"></div></div>
+        <textarea class="inputarea" role="textbox" style="width:1px;height:1px;opacity:0"></textarea>
+        <script>
+          const input = document.querySelector('textarea.inputarea');
+          const lines = document.querySelector('.view-lines');
+          lines.addEventListener('click', () => input.focus());
+          const render = () => lines.replaceChildren(...input.value.split('\\n').map((text, index) => {
+            const line = document.createElement('div');
+            line.className = 'view-line';
+            line.style.top = (index * 20) + 'px';
+            line.style.height = '20px';
+            line.textContent = text;
+            return line;
+          }));
+          input.value = 'if old:\\n    print(1)\\nelse:\\n    print(2)\\n';
+          render();
+          input.addEventListener('input', render);
+          window.monaco = {editor:{getModels:() => [{getValue:() => input.value}]}};
+        </script>''')
+    config.execution['editor_kind'] = 'monaco'
+    config.execution['editor'] = {'css': '.monaco-editor'}
+    code = 'for i in range(3):\n    print(i)\n'
+    Portal(page, config).fill_editor(code)
+    assert page.locator('textarea.inputarea').input_value() == code
+
+
 def test_editor_removes_automatic_indent_and_preserves_elif_alignment(page, config):
     page.goto(config.base_url)
     page.set_content('''<div class="monaco-editor" style="width:600px;height:200px;border:1px solid black">

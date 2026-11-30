@@ -245,6 +245,9 @@ class AttestationCollector:
         heading = one_visible(self.page.locator("h2.title_course"), "заголовок задачи аттестации", timeout_ms=30000)
         if normalize_title(heading.inner_text()) != normalize_title(task.title):
             raise AppError("Открыта другая задача аттестации; условие не сохранено.")
+        return self._read_condition(task)
+
+    def _read_condition(self, task: Task) -> str:
         deadline = time.monotonic() + 30
         started = False
         while True:

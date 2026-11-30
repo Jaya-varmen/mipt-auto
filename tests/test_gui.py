@@ -129,6 +129,19 @@ def test_gui_has_separate_attestation_collection_mode(app, tmp_path):
         window.close()
 
 
+def test_gui_has_module_collection_mode(app, tmp_path):
+    window = MainWindow(project_dir=tmp_path)
+    try:
+        window.mode.setCurrentIndex(window.mode.findData("module_collect"))
+        assert window.mode.currentData() == "module_collect"
+        assert window.solutions_button.isHidden()
+        assert "весь модуль" in window.task_id_label.text()
+        assert "Код не вводится" in window.explanation.text()
+        assert "module-conditions.json" in window.solution_label.text()
+    finally:
+        window.close()
+
+
 def test_settings_controls_keep_their_height_in_small_window(app, tmp_path):
     window = MainWindow(project_dir=tmp_path)
     try:

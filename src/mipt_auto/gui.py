@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .accounts import AccountInput, CredentialVault, import_accounts, normalize_email, read_accounts_csv
 from .attestation import ConditionBank
+from .module_conditions import ModuleConditionBank
 from .control import TimingPolicy
 from .course_profiles import COURSES, course_config_path
 from .errors import AppError
@@ -201,6 +203,7 @@ class MainWindow(QMainWindow):
         self.mode = QComboBox()
         self.mode.addItem("edu.mipt.ru · выполнение очереди", "execute")
         self.mode.addItem("edu.mipt.ru · просмотр задач", "read")
+        self.mode.addItem("edu.mipt.ru · собрать условия задач модуля", "module_collect")
         self.mode.addItem("edu.mipt.ru · собрать условия аттестации", "attestation_collect")
         self.mode.addItem("edu.mipt.ru · тест одной задачи", "single")
         self.mode.addItem("Локальная демонстрация", "demo")
@@ -418,17 +421,26 @@ class MainWindow(QMainWindow):
         self.refresh_accounts()
         self.update_solution_label()
         mode = self.mode.currentData()
-        self.task_id_label.setVisible(mode in {"single", "attestation_collect"})
-        self.task_id_input.setVisible(mode in {"single", "attestation_collect"})
+        self.task_id_label.setVisible(mode in {"single", "attestation_collect", "module_collect"})
+        self.task_id_input.setVisible(mode in {"single", "attestation_collect", "module_collect"})
         self.task_id_label.setText("Номер задачи для проверки (1–8; пусто — все)"
-                                   if mode == "attestation_collect" else "ID задачи для теста")
+                                   if mode == "attestation_collect" else
+                                   "ID задачи для проверки (пусто — весь модуль)"
+                                   if mode == "module_collect" else "ID задачи для теста")
         self.task_id_input.setPlaceholderText("Например, 5" if mode == "attestation_collect"
                                                else "Например, 1.1.5")
-        self.solutions_button.setVisible(mode != "attestation_collect")
+        self.solutions_button.setVisible(mode not in {"attestation_collect", "module_collect"})
         if mode == "attestation_collect":
             self.explanation.setText(
                 "Собираются только 8 задач с кодом; 2 теста пропускаются. "
                 "Для чтения условия может начаться 7-минутная попытка. "
+                "Код не вводится и не отправляется. Настройки задержки не применяются."
+            )
+            self.countdown_note.setText("сбор условий")
+        elif mode == "module_collect":
+            self.explanation.setText(
+                "Собираются условия обычных задач выбранного курса для отмеченных аккаунтов. "
+                "Уже сохранённые задачи пропускаются. Для чтения условия может начаться попытка. "
                 "Код не вводится и не отправляется. Настройки задержки не применяются."
             )
             self.countdown_note.setText("сбор условий")
@@ -533,6 +545,17 @@ class MainWindow(QMainWindow):
             except AppError as exc:
                 self.solution_label.setText(str(exc))
             return
+        if self.mode.currentData() == "module_collect":
+            try:
+                bank = ModuleConditionBank(self.data_dir / "module-conditions.json")
+                course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                self.solution_label.setText(
+                    f"Уникальных условий для выбранного курса: {bank.unique_count(course_key)}. "
+                    "База: data/module-conditions.json."
+                )
+            except AppError as exc:
+                self.solution_label.setText(str(exc))
+            return
         try:
             library = SolutionLibrary.from_file(self.solutions_path)
             course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
@@ -569,6 +592,10 @@ class MainWindow(QMainWindow):
         if mode == "attestation_collect" and self.task_id_input.text().strip() not in {
                 "", *(str(number) for number in range(1, 9))}:
             self.show_error("Для проверки укажите номер задачи от 1 до 8 или оставьте поле пустым.")
+            return
+        if mode == "module_collect" and self.task_id_input.text().strip() and not re.fullmatch(
+                r"\d+(?:\.\d+){2,}", self.task_id_input.text().strip()):
+            self.show_error("Укажите ID задачи вида 1.1.5 или оставьте поле пустым.")
             return
         self.save_settings()
         self.current_task = None

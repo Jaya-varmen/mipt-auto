@@ -236,12 +236,9 @@ class Portal:
         """Enter добавляет отступ автоматически; перед каждой строкой удаляем его."""
         expected = code.replace("\r\n", "\n")
         lines = expected.split("\n")
-        self.page.keyboard.press("ControlOrMeta+A")
-        self.page.keyboard.press("Backspace")
+        self.clear_monaco(editor)
         model = self.monaco_text(editor)
         model_available = model is not None
-        if (model is not None and model != "") or (model is None and self.monaco_line(editor, 0, "") != ""):
-            raise AppError("Не удалось очистить редактор Monaco. Код не отправлен.")
         prefix = ""
         for index, line in enumerate(lines):
             if self.control:
@@ -279,6 +276,31 @@ class Portal:
                 raise AppError(f"Текст в Monaco отличается от решения после строки {index + 1}. Код не отправлен.")
         if self.monaco_text(editor) is None:
             self.verify_monaco_rendered(editor, lines)
+
+    def clear_monaco(self, editor):
+        """Полностью удаляет прежний код и дожидается пустой модели/видимой строки."""
+        for _ in range(3):
+            if self.control:
+                self.control.check()
+            lines = editor.locator(".view-lines").filter(visible=True)
+            if lines.count() == 1:
+                lines.click(position={"x": 40, "y": 18}, timeout=1500)
+            else:
+                editor.click(position={"x": 120, "y": 24}, timeout=1500)
+            self.page.keyboard.press("ControlOrMeta+A")
+            self.page.keyboard.press("Backspace")
+            for _ in range(20):
+                if self.control:
+                    self.control.check()
+                model = self.monaco_text(editor)
+                if model == "":
+                    return
+                if model is None:
+                    rendered = self.monaco_rendered_lines(editor)
+                    if rendered and set(rendered) == {0} and rendered[0] == "":
+                        return
+                self.page.wait_for_timeout(100)
+        raise AppError("Не удалось полностью удалить прежний код из Monaco. Новый код не вводился и не отправлен.")
 
     def fill_editor(self, code: str):
         kind = self.config.execution["editor_kind"]

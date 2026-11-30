@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 import threading
 import time
 
@@ -17,6 +18,7 @@ from .diagnostics import capture_editor_structure
 from .errors import AppError
 from .login import authenticated_page, prepare_login, wait_for_automatic_login
 from .models import Result, Solution, SolutionLibrary
+from .module_conditions import ModuleConditionBank, ModuleConditionCollector
 from .portal import Portal
 from .runner import run_sequence
 from .storage import Store
@@ -147,13 +149,15 @@ class RunnerWorker(QThread):
             opts.timing.validate()
             if not opts.accounts:
                 raise AppError("Выберите хотя бы один аккаунт.")
-            if opts.mode not in {"demo", "read", "execute", "single", "attestation_collect"}:
+            if opts.mode not in {"demo", "read", "execute", "single", "attestation_collect", "module_collect"}:
                 raise AppError("Неизвестный режим запуска.")
             if opts.mode == "single" and (len(opts.accounts) != 1 or not opts.task_id):
                 raise AppError("Для теста укажите один аккаунт и ID задачи.")
             if opts.mode == "attestation_collect" and opts.task_id and opts.task_id not in {
                     str(number) for number in range(1, 9)}:
                 raise AppError("Номер задачи аттестации должен быть от 1 до 8.")
+            if opts.mode == "module_collect" and opts.task_id and not re.fullmatch(r"\d+(?:\.\d+){2,}", opts.task_id):
+                raise AppError("ID задачи модуля должен выглядеть как 1.1.5.")
             with demo_server() if opts.mode == "demo" else nullcontext(None) as demo_url:
                 config = demo_config(demo_url, "chrome") if demo_url else load_config(opts.config_path)
                 if opts.mode in {"execute", "single"} and not config.execution:
@@ -168,7 +172,9 @@ class RunnerWorker(QThread):
                 timing = (TimingPolicy(0, 0, post_input_min_seconds=0, post_input_max_seconds=0)
                           if demo_url and opts.fast_demo else opts.timing)
                 condition_bank = (ConditionBank(opts.data_dir / "attestation-conditions.json")
-                                  if opts.mode == "attestation_collect" else None)
+                                  if opts.mode == "attestation_collect" else
+                                  ModuleConditionBank(opts.data_dir / "module-conditions.json")
+                                  if opts.mode == "module_collect" else None)
                 with browser_engine(config, headless=opts.headless) as browser:
                     total_accepted = 0
                     total_completed = 0
@@ -187,28 +193,36 @@ class RunnerWorker(QThread):
                                     context, page, account, CredentialVault(opts.accounts_path)
                                 )
                             portal = Portal(page, config, self.report_event, self.control)
-                            if opts.mode == "attestation_collect":
-                                collector = AttestationCollector(
-                                    portal, opts.data_dir / "attestation-diagnostic.json"
-                                )
-                                tasks = collector.collect_tasks()
+                            if opts.mode in {"attestation_collect", "module_collect"}:
+                                if opts.mode == "attestation_collect":
+                                    collector = AttestationCollector(
+                                        portal, opts.data_dir / "attestation-diagnostic.json")
+                                    tasks = collector.collect_tasks()
+                                else:
+                                    portal.navigate(lambda text: self.ask_user(
+                                        text.replace("Enter", "«Продолжить»"), page))
+                                    collector = ModuleConditionCollector(
+                                        portal, opts.data_dir / "module-diagnostic.json")
+                                    tasks = portal.collect_tasks()
                                 if opts.task_id:
                                     tasks = [task for task in tasks if task.task_id == opts.task_id]
+                                    if not tasks:
+                                        raise AppError("Выбранная задача не найдена в модуле.")
                                 self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": "Не собрано"}
                                                           for t in tasks])
                                 for task_index, task in enumerate(tasks):
                                     self.control.check()
                                     self.event.emit("task", {"index": task_index + 1, "total": len(tasks),
                                                              "id": task.task_id, "title": task.title})
-                                    number = int(task.task_id)
-                                    if condition_bank.has(config.course_key, account["id"], number):
+                                    key = int(task.task_id) if opts.mode == "attestation_collect" else task.task_id
+                                    if condition_bank.has(config.course_key, account["id"], key):
                                         total_existing_conditions += 1
                                         self.event.emit("task_state", "Уже собрано — пропуск")
                                         continue
                                     try:
                                         condition = collector.collect_one(task)
                                         record, is_new = condition_bank.add(
-                                            config.course_key, account["id"], number, task.title, condition
+                                            config.course_key, account["id"], key, task.title, condition
                                         )
                                     except (AppError, PlaywrightError) as exc:
                                         self.event.emit("task_state", "Ошибка сбора — ожидаю решения оператора")
@@ -283,7 +297,7 @@ class RunnerWorker(QThread):
                                             page, inspection=True,
                                         )
                                     raise AppError(f"{reason}. Повторной отправки нет.")
-                    if opts.mode == "attestation_collect":
+                    if opts.mode in {"attestation_collect", "module_collect"}:
                         self.completed.emit(
                             f"Сбор завершён. Новых записей: {total_conditions}; уже собраны: "
                             f"{total_existing_conditions}; пропущены после ошибки: {total_condition_errors}; "
