@@ -41,6 +41,9 @@ def test_gui_selects_only_checked_accounts(app, tmp_path):
         window.delay_min.setValue(0)
         window.delay_max.setValue(0)
         assert (window.delay_min.value(), window.delay_max.value()) == (0, 0)
+        window.delay_max.setValue(0.2)
+        assert window.delay_max.value() == 0.2
+        assert TimingPolicy(window.delay_min.value() * 60, window.delay_max.value() * 60).max_seconds == 12
         window.delay_min.setValue(4)
         window.delay_max.setValue(2)
         assert window.delay_min.value() == 2

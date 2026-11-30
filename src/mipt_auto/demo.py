@@ -45,6 +45,7 @@ def demo_config(url: str, channel: str = "") -> Config:
         navigation_pause_min_seconds=0,
         navigation_pause_max_seconds=0,
         collection={"scope_css": "#tasks", "row_css": ".task", "title_css": "a", "link_css": "a",
+                    "settle_seconds": 0.25,
                     "statuses": {"completed": "[data-status='completed']", "not_started": "[data-status='not_started']"}},
         execution={
             "task_heading": {"css": "h1"},

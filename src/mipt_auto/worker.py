@@ -243,7 +243,11 @@ class RunnerWorker(QThread):
                                 continue
                             portal.navigate(lambda text: self.ask_user(text.replace("Enter", "«Продолжить»"), page))
                             self.control.check()
-                            tasks = portal.collect_tasks()
+                            required_ids = ({task_id for course_key, task_id in library.entries
+                                             if course_key == config.course_key}
+                                            if opts.mode == "execute" else
+                                            {opts.task_id} if opts.mode == "single" else None)
+                            tasks = portal.collect_tasks(expected_ids=required_ids)
                             self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": t.status} for t in tasks])
                             if opts.mode == "single":
                                 tasks = select_single_task(tasks, opts.task_id, library, config.course_key)

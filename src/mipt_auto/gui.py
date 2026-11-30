@@ -9,10 +9,10 @@ import sys
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QLabel, QLayout, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QScrollArea, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
+    QPushButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -50,7 +50,7 @@ QPushButton#primary:disabled { background: #D8D4EF; color: #9290A4; }
 QPushButton#stop { color: #AE3748; }
 QPushButton#stop:disabled { color: #9CA5B7; }
 QPushButton#course:checked { background: #E8E6FF; border-color: #7266E3; color: #5146CD; }
-QLineEdit, QComboBox, QSpinBox { background: white; border: 1px solid #D7DDE9; border-radius: 6px; padding: 7px; min-height: 20px; }
+QLineEdit, QComboBox, QDoubleSpinBox { background: white; border: 1px solid #D7DDE9; border-radius: 6px; padding: 7px; min-height: 20px; }
 QTableWidget, QPlainTextEdit { border: 1px solid #E3E7EF; border-radius: 7px; background: white; alternate-background-color: #F8F9FC; }
 QHeaderView::section { background: #F4F6FA; border: 0; border-bottom: 1px solid #E3E7EF; padding: 9px; color: #626D84; font-weight: 500; }
 QTableWidget::item { padding: 5px; }
@@ -216,8 +216,10 @@ class MainWindow(QMainWindow):
         form.addWidget(self.task_id_input)
         form.addWidget(QLabel("Пауза перед вводом кода после начала попытки"))
         delays = QHBoxLayout()
-        self.delay_min, self.delay_max = QSpinBox(), QSpinBox()
+        self.delay_min, self.delay_max = QDoubleSpinBox(), QDoubleSpinBox()
         for spin, initial in ((self.delay_min, 1), (self.delay_max, 4)):
+            spin.setDecimals(1)
+            spin.setSingleStep(0.1)
             spin.setRange(0, 4)
             spin.setValue(initial)
             spin.setSuffix(" мин")
@@ -360,8 +362,8 @@ class MainWindow(QMainWindow):
             if saved_course in self.course_buttons:
                 self.course_buttons[saved_course].setChecked(True)
                 self.course_changed()
-            self.delay_min.setValue(int(settings.get("min_minutes", 1)))
-            self.delay_max.setValue(int(settings.get("max_minutes", 4)))
+            self.delay_min.setValue(float(settings.get("min_minutes", 1)))
+            self.delay_max.setValue(float(settings.get("max_minutes", 4)))
             candidate = settings.get("solutions_path")
             if candidate:
                 self.solutions_path = Path(candidate)

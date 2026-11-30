@@ -28,6 +28,22 @@ def test_navigation_and_statuses(page, config):
     assert all(t.status == "unknown" for t in portal.collect_tasks())
 
 
+def test_collection_waits_for_late_tasks_inside_collapsed_topic(page, config):
+    page.goto(config.base_url)
+    page.set_content('''<div id="tasks">
+      <div class="task"><a href="/task/one">Задача 1.5.15. Предыдущая</a>
+        <span data-status="not_started"></span></div>
+      <details><summary>Тема 1.6</summary><div id="late"></div></details>
+    </div><script>
+      setTimeout(() => document.getElementById('late').innerHTML =
+        '<div class="task"><a href="/task/late">Задача 1.6.15. Последняя</a>' +
+        '<span data-status="not_started"></span></div>', 500);
+    </script>''')
+    tasks = Portal(page, config).collect_tasks(expected_ids={"1.6.15"})
+    assert [task.task_id for task in tasks] == ["1.5.15", "1.6.15"]
+    assert tasks[-1].status == "not_started"
+
+
 @pytest.mark.parametrize("mode, code, expected", [
     ("", "print('Привет, стенд!')\n", Result.ACCEPTED),
     ("", "print('Неверно')", Result.REJECTED),

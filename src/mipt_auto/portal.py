@@ -109,49 +109,79 @@ class Portal:
             manual_step("Проверьте, что открыт нужный курс и модуль. Enter — прочитать список задач: ")
         self.ensure_origin()
 
-    def collect_tasks(self) -> list[Task]:
+    def collect_tasks(self, expected_ids: set[str] | None = None) -> list[Task]:
         started = time.monotonic()
         self.ensure_origin()
         settings = self.config.collection
         scope_css = settings.get("scope_css")
         scope = one_visible(self.page.locator(scope_css), "контейнер модуля") if scope_css else self.page.locator("body")
         rows = scope.locator(settings.get("row_css") or "a")
-        rows.filter(visible=True).first.wait_for(state="visible")
-        # Один запрос вместо нескольких RPC на каждую из сотен строк.
-        records = rows.evaluate_all("""(rows, cfg) => {
+        rows.first.wait_for(state="attached", timeout=30000)
+        settle_seconds = settings.get("settle_seconds", 2.0)
+        deadline = time.monotonic() + 25
+        previous_signature = None
+        last_change = time.monotonic()
+        while True:
+            if self.control:
+                self.control.check()
+            # Внутри раскрытого модуля ссылки темы могут быть скрыты её собственным
+            # свёрнутым списком. Они остаются валидными задачами того же курса.
+            records = rows.evaluate_all("""(rows, cfg) => {
           const visible = e => !!(e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
-          return rows.filter(visible).map(row => {
+          return rows.map(row => {
             const titles = cfg.title_css ? [...row.querySelectorAll(cfg.title_css)] : [row];
             const links = cfg.link_css ? [...row.querySelectorAll(cfg.link_css)] : [row];
             if (titles.length !== 1 || links.length !== 1) return {invalid:true};
-            const statuses = Object.entries(cfg.statuses || {}).filter(([s, css]) =>
-              [...row.querySelectorAll(css)].some(visible)).map(([s]) => s);
-            return {text:titles[0].innerText, href:links[0].getAttribute('href'),
-              status:statuses.length === 1 ? statuses[0] : 'unknown'};
+            const markers = Object.entries(cfg.statuses || {}).map(([name, css]) => ({
+              name, elements:[...row.querySelectorAll(css)]
+            }));
+            const active = markers.filter(item => item.elements.some(visible));
+            const present = markers.filter(item => item.elements.length);
+            const status = active.length === 1 ? active[0].name :
+              present.length === 1 ? present[0].name : 'unknown';
+            return {text:titles[0].textContent, href:links[0].getAttribute('href'), status};
           });
-        }""", settings)
-        tasks = {}
-        for record in records:
-            if record.get("invalid"):
-                raise AppError("У строки задачи должно быть одно название и одна ссылка.")
-            parsed = parse_task_title(record["text"])
-            if not parsed:
-                continue
-            href = record["href"]
-            if not href or href.startswith("#"):
-                continue
-            url = urljoin(self.page.url, href)
-            try:
-                if origin(url) != self.config.portal_origin:
+            }""", settings)
+            tasks = {}
+            for record in records:
+                if record.get("invalid"):
+                    raise AppError("У строки задачи должно быть одно название и одна ссылка.")
+                parsed = parse_task_title(record["text"])
+                if not parsed:
                     continue
-            except AppError:
-                continue
-            state = record["status"]
-            task_id, title = parsed
-            task = Task(task_id, title, url, state)
-            if task_id in tasks and tasks[task_id] != task:
-                raise AppError("Один ID найден у разных задач. Уточните контейнер модуля.")
-            tasks[task_id] = task
+                href = record["href"]
+                if not href or href.startswith("#"):
+                    continue
+                url = urljoin(self.page.url, href)
+                try:
+                    if origin(url) != self.config.portal_origin:
+                        continue
+                except AppError:
+                    continue
+                task_id, title = parsed
+                task = Task(task_id, title, url, record["status"])
+                if task_id in tasks and tasks[task_id] != task:
+                    raise AppError("Один ID найден у разных задач. Уточните контейнер модуля.")
+                tasks[task_id] = task
+            signature = tuple((t.task_id, t.title, t.url, t.status) for t in tasks.values())
+            now = time.monotonic()
+            if signature != previous_signature:
+                previous_signature = signature
+                last_change = now
+                rows.evaluate_all("""items => {
+                  const last = [...items].reverse().find(e => e.getClientRects().length);
+                  last?.scrollIntoView({block:'end'});
+                }""")
+            missing = (expected_ids or set()) - tasks.keys()
+            if tasks and not missing and now - last_change >= settle_seconds:
+                break
+            if now >= deadline:
+                if missing:
+                    sample = ", ".join(sorted(missing)[:5])
+                    raise AppError(f"Список задач загрузился не полностью: нет {len(missing)} ID из базы решений "
+                                   f"(например, {sample}). Проверьте открытый модуль курса.")
+                break
+            self.page.wait_for_timeout(250)
         if not tasks:
             raise AppError("Задачи не найдены. Раскройте модуль или настройте collection по диагностике.")
         elapsed = time.monotonic() - started

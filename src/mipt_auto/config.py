@@ -95,12 +95,15 @@ class Config:
         for key in ("course_key", "course_title", "module_title"):
             if not isinstance(getattr(self, key), str) or not getattr(self, key).strip():
                 raise AppError("Укажите курс и модуль в конфигурации.")
-        allowed_collection = {"scope_css", "row_css", "title_css", "link_css", "statuses"}
+        allowed_collection = {"scope_css", "row_css", "title_css", "link_css", "statuses", "settle_seconds"}
         if set(self.collection) - allowed_collection:
             raise AppError("Неизвестное поле collection.")
         for key, value in self.collection.items():
-            if key != "statuses" and not isinstance(value, str):
+            if key not in {"statuses", "settle_seconds"} and not isinstance(value, str):
                 raise AppError("Селекторы collection должны быть строками.")
+        settle = self.collection.get("settle_seconds", 2.0)
+        if not isinstance(settle, (int, float)) or isinstance(settle, bool) or not 0 <= settle <= 10:
+            raise AppError("collection.settle_seconds должно быть от 0 до 10 секунд.")
         statuses = self.collection.get("statuses", {})
         if not isinstance(statuses, dict) or set(statuses) - {"completed", "not_started", "in_progress", "incomplete"}:
             raise AppError("Неизвестный статус collection.")
