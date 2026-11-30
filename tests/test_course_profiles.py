@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from mipt_auto.config import load_config
-from mipt_auto.course_profiles import course_config_path
+from mipt_auto.course_profiles import bundled_solution_path, course_config_path
+from mipt_auto.models import SolutionLibrary
 from mipt_auto.errors import AppError
 
 
@@ -25,3 +26,11 @@ def test_course_config_paths_and_invalid_choice(tmp_path):
     assert course_config_path(tmp_path, "8-9", "win32") == tmp_path / "config.windows.8-9.json"
     with pytest.raises(AppError):
         course_config_path(tmp_path, "unknown", "darwin")
+
+
+@pytest.mark.parametrize("course,key", [("10-11", "python-10-11"), ("8-9", "python-8-9")])
+def test_bundled_solutions_have_90_tasks_for_matching_course(course, key):
+    library = SolutionLibrary.from_file(bundled_solution_path(course))
+    assert len(library.entries) == 90
+    assert {item.course_key for item in library.entries.values()} == {key}
+    assert (key, "1.6.15") in library.entries

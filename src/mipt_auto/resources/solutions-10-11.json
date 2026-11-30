@@ -1,0 +1,542 @@
+[
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.1",
+    "title": "Команда воспроизводимого запуска",
+    "code": "program = input().strip()\ndata = input().strip()\nprint(f'python {program} < {data}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.2",
+    "title": "Запись выполненной ячейки notebook",
+    "code": "number = input().strip()\ncode = input()\nprint(f'In [{number}]: {code}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.3",
+    "title": "Эхо тестирующей системы",
+    "code": "text = input()\nprint(text)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.4",
+    "title": "Заголовок посылки",
+    "code": "alias = input().strip()\nlanguage = input().strip()\nprint(f'TASK: {alias}')\nprint(f'LANG: {language}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.5",
+    "title": "Псевдоним участника",
+    "code": "group = input().strip()\nidentifier = input().strip()\nprint(group + '-' + identifier[-4:])\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.6",
+    "title": "Строка журнала в формате TSV",
+    "code": "time = input()\nlevel = input()\nmessage = input()\nprint(time, level, message, sep='\\t')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.7",
+    "title": "Путь к файлу теста Windows",
+    "code": "alias = input().strip()\nfilename = input().strip()\nprint('C:\\\\contest\\\\' + alias + '\\\\' + filename)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.8",
+    "title": "Имя файла решения",
+    "code": "alias = input().strip()\nattempt = input().strip()\nprint(f'{alias}_{attempt}.py')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.9",
+    "title": "Маскирование адреса в журнале",
+    "code": "email = input().strip()\nname, domain = email.split('@')\nprint(name[0] + '***@' + domain)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.10",
+    "title": "Статус отправки решения",
+    "code": "submission = input().strip()\nstatus = input().strip()\nprint(f'Submission {submission}: {status}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.11",
+    "title": "Меню команд платформы",
+    "code": "first = input()\nsecond = input()\nthird = input()\nprint(f'1. {first}')\nprint(f'2. {second}')\nprint(f'3. {third}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.12",
+    "title": "Фрагмент Python в Markdown",
+    "code": "code = input()\nprint('```python')\nprint(code)\nprint('```')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.13",
+    "title": "Карточка отчёта о запуске",
+    "code": "filename = input()\ndata = input()\nstatus = input()\nprint(f'FILE: {filename}')\nprint(f'DATA: {data}')\nprint(f'STATUS: {status}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.14",
+    "title": "Пункт тест-плана",
+    "code": "number = input().strip()\ndescription = input()\nexpected = input()\nprint(f'{number}. {description} -> {expected}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.1.15",
+    "title": "Безопасная строка журнала",
+    "code": "name = input().strip()\nprint(f'{name}=<hidden>')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.1",
+    "title": "Суммарный балл за две части",
+    "code": "theory, practice = map(int, input().split())\nprint('TOTAL', theory + practice)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.2",
+    "title": "Среднее двух измерений",
+    "code": "a, b = map(float, input().split())\nprint(f'{(a + b) / 2:.2f}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.3",
+    "title": "Доля выполненных заданий",
+    "code": "done, total = map(int, input().split())\nprint(f'PROGRESS {100 * done / total:.1f}%')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.4",
+    "title": "Объём и площадь поверхности контейнера",
+    "code": "a, b, c = map(int, input().split())\nvolume = a * b * c\nsurface = 2 * (a * b + a * c + b * c)\nprint(volume, surface)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.5",
+    "title": "Стоимость печати тиража",
+    "code": "setup, unit, count = map(int, input().split())\nprint('COST', setup + unit * count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.6",
+    "title": "Позиция чека с налогом",
+    "code": "price, count, tax = map(int, input().split())\ntotal = price * count * (100 + tax) // 100\nprint('TOTAL', total)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.7",
+    "title": "Денежная сумма в формате R.KK",
+    "code": "amount = int(input())\nprint(f'{amount // 100}.{amount % 100:02d}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.8",
+    "title": "Отклонение факта от плана",
+    "code": "plan, actual = map(int, input().split())\nprint(f'DELTA {actual - plan:+d}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.9",
+    "title": "Коробки с резервом",
+    "code": "items, reserve, capacity = map(int, input().split())\ntotal = items + reserve\nprint((total + capacity - 1) // capacity)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.10",
+    "title": "Длительность в формате HH:MM",
+    "code": "minutes = int(input())\nprint(f'{minutes // 60:02d}:{minutes % 60:02d}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.11",
+    "title": "Взвешенный результат трёх частей",
+    "code": "s1, w1, s2, w2, s3, w3 = map(int, input().split())\nresult = (s1 * w1 + s2 * w2 + s3 * w3) / 100\nprint(f'{result:.2f}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.12",
+    "title": "Чек со скидкой и доставкой",
+    "code": "price, count, discount, delivery = map(int,\n    input().split())\ntotal = price * count * (100 - discount) // 100 + \\\n    delivery\nprint('PAY', total)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.13",
+    "title": "Температура в трёх шкалах",
+    "code": "celsius = float(input())\nfahrenheit = celsius * 9 / 5 + 32\nkelvin = celsius + 273.15\nprint(f'F={fahrenheit:.2f} K={kelvin:.2f}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.14",
+    "title": "Квадрат расстояния между точками",
+    "code": "x1, y1, x2, y2 = map(int, input().split())\nprint((x2 - x1) ** 2 + (y2 - y1) ** 2)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.2.15",
+    "title": "Средняя скорость на двух участках",
+    "code": "d1, t1, d2, t2 = map(float, input().split())\nspeed = (d1 + d2) / ((t1 + t2) / 60)\nprint(f'{speed:.2f}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.1",
+    "title": "Пропуск в одну из двух зон",
+    "code": "a, b, c, d, x = map(int, input().split())\nprint(\n    (\n        'ALLOW' if a <= x <= b or c <= x <= d\n        else 'DENY'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.2",
+    "title": "Интервал с исключённой точкой",
+    "code": "left, right, blocked, x = map(int, input().split())\nprint(\n    (\n        'VALID' if left <= x <= right and x\n        != blocked else 'INVALID'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.3",
+    "title": "Двоичное слово в десятичное число",
+    "code": "bits = input().strip()\nprint(int(bits, 2))\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.4",
+    "title": "Безопасное целочисленное деление",
+    "code": "parts = input().split()\na = int(parts[0])\nb = int(parts[1])\nif b == 0:\n    print('ERROR: zero divisor')\nelse:\n    print(a // b)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.5",
+    "title": "Тариф посещения по возрасту",
+    "code": "age = int(input())\nif age < 7:\n    print(0)\nelif age <= 17:\n    print(100)\nelif age <= 64:\n    print(250)\nelse:\n    print(120)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.6",
+    "title": "Уровень результата по двум порогам",
+    "code": "score = int(input())\nif score >= 80:\n    print('advanced')\nelif score >= 50:\n    print('basic')\nelse:\n    print('retry')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.7",
+    "title": "Камень, ножницы, бумага",
+    "code": "first, second = input().split()\nif first == second:\n    print('DRAW')\nelif (\n    first == 'rock' and second == 'scissors'\n    or (first == 'scissors' and second == 'paper')\n    or (first == 'paper' and second == 'rock')\n):\n    print('FIRST')\nelse:\n    print('SECOND')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.8",
+    "title": "Тип пересечения двух отрезков",
+    "code": "a, b, c, d = map(int, input().split())\nleft = max(a, c)\nright = min(b, d)\nif left > right:\n    print('NONE')\nelif left == right:\n    print('POINT', left)\nelse:\n    print('SEGMENT', left, right)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.9",
+    "title": "Длина объединения двух отрезков",
+    "code": "a, b, c, d = map(int, input().split())\nif b < c or d < a:\n    print(b - a + (d - c))\nelse:\n    print(max(b, d) - min(a, c))\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.10",
+    "title": "Високосный год",
+    "code": "year = int(input())\nleap = year % 400 == 0 or (year % 4 == 0\n    and year % 100 != 0)\nprint('LEAP' if leap else 'COMMON')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.11",
+    "title": "Классификация треугольника по углам",
+    "code": "x, y, z = map(int, input().split())\na, b, c = sorted((x, y, z))\nif a + b <= c:\n    print('IMPOSSIBLE')\nelif c * c == a * a + b * b:\n    print('RIGHT')\nelif c * c < a * a + b * b:\n    print('ACUTE')\nelse:\n    print('OBTUSE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.12",
+    "title": "Положение точки относительно осей",
+    "code": "x, y = map(int, input().split())\nif x == 0 and y == 0:\n    print('ORIGIN')\nelif y == 0:\n    print('X_AXIS')\nelif x == 0:\n    print('Y_AXIS')\nelif x > 0 and y > 0:\n    print('Q1')\nelif x < 0 and y > 0:\n    print('Q2')\nelif x < 0 and y < 0:\n    print('Q3')\nelse:\n    print('Q4')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.13",
+    "title": "Медиана трёх чисел",
+    "code": "a, b, c = map(int, input().split())\nif a <= b <= c or c <= b <= a:\n    print(b)\nelif b <= a <= c or c <= a <= b:\n    print(a)\nelse:\n    print(c)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.14",
+    "title": "Знак результата вычисления",
+    "code": "x = int(input())\nif x > 0:\n    print('POSITIVE')\nelif x < 0:\n    print('NEGATIVE')\nelse:\n    print('ZERO')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.3.15",
+    "title": "Совпадение чётности и знака",
+    "code": "parts = input().split()\na = int(parts[0])\nb = int(parts[1])\nsame_parity = a % 2 == b % 2\nsame_sign = (a > 0) == (b > 0)\nprint(\n    (\n        'CONSISTENT' if same_parity and same_sign\n        else 'DIFFERENT'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.1",
+    "title": "Сумма положительных измерений",
+    "code": "n = int(input())\ntotal = 0\nfor _ in range(n):\n    value = int(input())\n    if value > 0:\n        total += value\nprint(total)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.2",
+    "title": "Кратные на закрытом отрезке",
+    "code": "left, right, d = map(int, input().split())\ncount = 0\nfor value in range(left, right + 1):\n    if value % d == 0:\n        count += 1\nprint(count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.3",
+    "title": "Первое достижение максимума",
+    "code": "n = int(input())\nbest = int(input())\nbest_index = 1\nfor index in range(2, n + 1):\n    value = int(input())\n    if value > best:\n        best = value\n        best_index = index\nprint('VALUE', best, 'INDEX', best_index)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.4",
+    "title": "Профиль гласных в строке",
+    "code": "text = input()\nvowels = 'aeiouAEIOU'\ntotal = 0\nseen = set()\nfor ch in text:\n    if ch in vowels:\n        total += 1\n        seen.add(ch.lower())\nprint('TOTAL', total, 'DISTINCT', len(seen))\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.5",
+    "title": "Знакочередующаяся сумма позиций",
+    "code": "n = int(input())\ntotal = 0\nfor index in range(1, n + 1):\n    value = int(input())\n    if index % 2 == 1:\n        total += value\n    else:\n        total -= value\nprint(total)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.6",
+    "title": "Сколько раз обновлялся рекорд",
+    "code": "n = int(input())\nbest = int(input())\nupdates = 0\nfor _ in range(n - 1):\n    value = int(input())\n    if value > best:\n        best = value\n        updates += 1\nprint('RECORD', best, 'UPDATES', updates)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.7",
+    "title": "Минимальное положительное и его позиция",
+    "code": "n = int(input())\nbest = None\nbest_index = 0\nfor index in range(1, n + 1):\n    value = int(input())\n    if value > 0 and (best is None or value < best):\n        best = value\n        best_index = index\nprint(\n    (\n        'NONE' if best is None\n        else f'VALUE {best} INDEX {best_index}'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.8",
+    "title": "Позиции символа без списка",
+    "code": "text = input()\ntarget = input()\nfound = False\nfor index, ch in enumerate(text, 1):\n    if ch == target:\n        if found:\n            print(end=' ')\n        print(index, end='')\n        found = True\nprint() if found else print('NONE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.9",
+    "title": "Нормализация идентификатора",
+    "code": "text = input()\nanswer = []\nfor ch in text:\n    if 'A' <= ch <= 'Z':\n        answer.append(ch.lower())\n    elif 'a' <= ch <= 'z' or '0' <= ch <= '9':\n        answer.append(ch)\nprint(''.join(answer) if answer else 'EMPTY')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.10",
+    "title": "Числовые фрагменты в сообщении",
+    "code": "text = input()\ncount = 0\ninside = False\nfor ch in text:\n    if ch.isdigit():\n        if not inside:\n            count += 1\n            inside = True\n    else:\n        inside = False\nprint(count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.11",
+    "title": "Трасса линейного генератора",
+    "code": "x, steps = map(int, input().split())\nprint(x, end='')\nfor _ in range(steps):\n    x = (3 * x + 2) % 100\n    print('', x, end='')\nprint()\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.12",
+    "title": "Самая длинная серия заглавных букв",
+    "code": "text = input()\ncurrent = 0\nbest = 0\nfor ch in text:\n    if 'A' <= ch <= 'Z':\n        current += 1\n        if current > best:\n            best = current\n    else:\n        current = 0\nprint(best)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.13",
+    "title": "Чётные числа в заданном направлении",
+    "code": "start, finish = map(int, input().split())\nstep = 1 if start <= finish else -1\nfound = False\nfor value in range(start, finish + step, step):\n    if value % 2 == 0:\n        if found:\n            print(end=' ')\n        print(value, end='')\n        found = True\nprint() if found else print('EMPTY')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.14",
+    "title": "Первый отрицательный сигнал",
+    "code": "n = int(input())\nvalues = list(map(int, input().split())) if n else []\nposition = next((i for i, x in enumerate(values, 1) if x < 0), None)\nprint(position if position is not None else 'NONE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.4.15",
+    "title": "Сумма и количество цифр числа",
+    "code": "n = int(input())\nif n == 0:\n    total = 0\n    count = 1\nelse:\n    total = 0\n    count = 0\n    while n > 0:\n        total += n % 10\n        count += 1\n        n //= 10\nprint('SUM', total, 'COUNT', count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.1",
+    "title": "Сумма и длина префикса до нуля",
+    "code": "total = 0\ncount = 0\nfor value in map(int, input().split()):\n    if value == 0:\n        break\n    total += value\n    count += 1\nprint('SUM', total, 'COUNT', count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.2",
+    "title": "Все пары с заданной суммой",
+    "code": "n, target = map(int, input().split())\nvalues = list(map(int, input().split()))\ncount = 0\nseen = {}\nfor value in values:\n    count += seen.get(target - value, 0)\n    seen[value] = seen.get(value, 0) + 1\nprint(count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.3",
+    "title": "Первое кратное после пропусков",
+    "code": "n, d = map(int, input().split())\nvalues = list(map(int, input().split())) if n else []\nfor index, value in enumerate(values, 1):\n    if value != 0 and value % d == 0:\n        print('VALUE', value, 'INDEX', index)\n        break\nelse:\n    print('NONE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.4",
+    "title": "Среднее допустимых измерений",
+    "code": "n = int(input())\nvalues = list(map(int, input().split())) if n else []\naccepted = [value for value in values if 0 <= value <= 100]\nif accepted:\n    print(f'AVERAGE {sum(accepted) / len(accepted):.2f}')\nelse:\n    print('EMPTY')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.5",
+    "title": "Прямоугольная таблица произведений",
+    "code": "rows, cols = map(int, input().split())\nfor row in range(1, rows + 1):\n    print(' '.join(str(row * col) for col in range(1, cols + 1)))\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.6",
+    "title": "Последний положительный и расстояние до конца",
+    "code": "n = int(input())\nvalues = list(map(int, input().split())) if n else []\nlast = 0\nfor index, value in enumerate(values, 1):\n    if value > 0:\n        last = index\nif last == 0:\n    print('NONE')\nelse:\n    print('INDEX', last, 'TAIL', n - last)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.7",
+    "title": "Рамка из символов",
+    "code": "h, w = map(int, input().split())\nfor row in range(h):\n    if row == 0 or row == h - 1 or w <= 2:\n        print('#' * w)\n    else:\n        print('#' + '.' * (w - 2) + '#')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.8",
+    "title": "Ближайшая к цели сумма пары",
+    "code": "n, target = map(int, input().split())\nvalues = list(map(int, input().split()))\nbest = None\nfor i in range(n):\n    for j in range(i + 1, n):\n        pair_sum = values[i] + values[j]\n        candidate = (abs(pair_sum - target), i + 1, j + 1, pair_sum)\n        if best is None or candidate[:3] < best[:3]:\n            best = candidate\nprint(best[1], best[2], best[3], best[0])\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.9",
+    "title": "Координаты с заданной суммой",
+    "code": "limit, target = map(int, input().split())\nfirst_x = max(0, target - limit)\nlast_x = min(limit, target)\nprint(max(0, last_x - first_x + 1))\nfor x in range(first_x, last_x + 1):\n    print(x, target - x)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.10",
+    "title": "Число смен знака",
+    "code": "n = int(input())\nvalues = list(map(int, input().split())) if n else []\ncount = 0\nfor i in range(1, n):\n    left = values[i - 1]\n    right = values[i]\n    if left * right < 0:\n        count += 1\nprint(count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.11",
+    "title": "Количество цифр в системе счисления",
+    "code": "number, base = map(int, input().split())\ncount = 1\nwhile number >= base:\n    number //= base\n    count += 1\nprint(count)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.12",
+    "title": "Лучшая пара под ограничением",
+    "code": "n, limit = map(int, input().split())\nvalues = list(map(int, input().split()))\nbest = None\nfor i in range(n):\n    for j in range(i + 1, n):\n        total = values[i] + values[j]\n        if total > limit:\n            continue\n        candidate = (total, i + 1, j + 1)\n        if (best is None or total > best[0] or\n                (total == best[0] and candidate[1:] < best[1:])):\n            best = candidate\nif best is None:\n    print('NONE')\nelse:\n    print('SUM', best[0], 'INDICES', best[1], best[2])\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.13",
+    "title": "Пары делителей числа",
+    "code": "n = int(input())\npairs = []\na = 1\nwhile a * a <= n:\n    if n % a == 0:\n        pairs.append((a, n // a))\n    a += 1\nprint(len(pairs))\nfor a, b in pairs:\n    print(a, b)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.14",
+    "title": "Степень двойки в разложении",
+    "code": "n = int(input())\npower = 0\nwhile n % 2 == 0:\n    n //= 2\n    power += 1\nprint('POWER', power, 'ODD', n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.5.15",
+    "title": "Разворот числа и удалённые нули",
+    "code": "n = int(input())\ntrimmed = 0\nif n > 0:\n    while n % 10 == 0:\n        trimmed += 1\n        n //= 10\nreversed_number = 0\nwhile n > 0:\n    reversed_number = reversed_number * 10 + n % 10\n    n //= 10\nprint('REVERSED', reversed_number, 'TRIMMED', trimmed)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.1",
+    "title": "Исправить максимум на отрицательных числах",
+    "code": "n = int(input())\nparts = input().split()\nvalues = list(map(int, parts))\ncandidates = [values[i] for i in range(1, n,\n    2) if values[i] < 0]\nprint(max(candidates) if candidates else 'NONE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.2",
+    "title": "Исправить среднее для пустого набора",
+    "code": "n, p = map(int, input().split())\nresults = list(map(int, input().split())) if n else []\npassed = [score for score in results if score >= p]\nprint(f'{sum(passed) / len(passed):.2f}' if passed else 'EMPTY')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.3",
+    "title": "Исправить правую границу range",
+    "code": "l, r, k = map(int, input().split())\nfirst = l + (-l) % k\nvalues = list(range(first, r + 1, k))\nprint(*values) if values else print('NONE')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.4",
+    "title": "Первый тест, на котором программа аварийно завершится",
+    "code": "n = int(input())\nanswer = None\nfor index in range(1, n + 1):\n    text = input()\n    if answer is None and text == '<EMPTY>':\n        answer = index\nprint('SAFE' if answer is None else f'{answer} empty')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.5",
+    "title": "Контрпример к маскированию секретов",
+    "code": "n = int(input())\nanswer = None\nfor index in range(1, n + 1):\n    key, value = input().split('=', 1)\n    normalized = key.strip(' ').lower()\n    if (answer is None and normalized in ('token', 'password', 'secret')\n            and key not in ('token', 'password')):\n        answer = (index, normalized)\nif answer is None:\n    print('SAFE')\nelse:\n    print(f'{answer[0]} {answer[1]}=***')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.6",
+    "title": "Исправить сложение строк вместо чисел",
+    "code": "parts = input().split(',')\nprint(sum(map(int, parts)))\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.7",
+    "title": "Исправить условие доступа",
+    "code": "low, high, score = map(int, input().split())\nprint('OK' if low <= score <= high else 'FAIL')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.8",
+    "title": "Контрпример к проверке касания отрезков",
+    "code": "q = int(input())\nanswer = None\nfor index in range(1, q + 1):\n    a, b, c, d = map(int, input().split())\n    left = max(a, c)\n    right = min(b, d)\n    if answer is None and left < right:\n        answer = (index, right - left)\nprint(\n    (\n        'SAFE' if answer is None\n        else f'{answer[0]} {answer[1]}'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.9",
+    "title": "Остановить проверку после найденного результата",
+    "code": "n = int(input())\nvalues = list(map(int, input().split())) if n else []\nfor index, value in enumerate(values, 1):\n    if 0 <= value <= 100:\n        print('yes', index)\n        break\nelse:\n    print('no', n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.10",
+    "title": "Контрпример для подсчёта смен знака",
+    "code": "q = int(input())\nanswer = None\nfor case in range(1, q + 1):\n    n = int(input())\n    parts = input().split()\n    values = list(map(int, parts))\n    correct = 0\n    previous = 0\n    for value in values:\n        if value == 0:\n            continue\n        sign = 1 if value > 0 else -1\n        if previous != 0 and sign != previous:\n            correct += 1\n        previous = sign\n    ai = sum((values[i - 1] *\n        values[i] < 0 for i in range(1, n)))\n    if answer is None and correct != ai:\n        answer = (case, correct, ai)\nprint(\n    (\n        'SAFE' if answer is None\n        else f'{answer[0]} {answer[1]} {answer[2]}'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.11",
+    "title": "Исправить деление с сообщением",
+    "code": "total, count = map(int, input().split())\nprint(\n    (\n        'NO DATA' if count == 0\n        else f'{total / count:.2f}'\n    )\n)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.12",
+    "title": "Исправить формат многострочного отчёта",
+    "code": "n = int(input())\nlines = [input() for _ in range(n)]\nfor index, line in enumerate(lines, 1):\n    print(f'{index}: {line}')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.13",
+    "title": "Дополнить классификацию треугольника",
+    "code": "a, b, c = sorted(map(int, input().split()))\nif a + b < c:\n    print('invalid')\nelif a + b == c:\n    print('degenerate')\nelse:\n    print('valid')\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.14",
+    "title": "Исправить преждевременную остановку на нуле",
+    "code": "total = 0\nwhile True:\n    value = int(input())\n    if value < 0:\n        break\n    total += value\nprint(total)\n"
+  },
+  {
+    "course_key": "python-10-11",
+    "task_id": "1.6.15",
+    "title": "Ускорить очистку длинного сообщения",
+    "code": "text = input()\nparts = []\nfor ch in text:\n    if not ch.isdigit():\n        parts.append(ch)\nprint(''.join(parts))\n"
+  }
+]

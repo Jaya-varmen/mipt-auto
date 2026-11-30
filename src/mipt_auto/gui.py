@@ -20,7 +20,7 @@ from .accounts import AccountInput, CredentialVault, import_accounts, normalize_
 from .attestation import ConditionBank
 from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
-from .course_profiles import COURSES, course_config_path
+from .course_profiles import COURSES, bundled_solution_path, course_config_path
 from .errors import AppError
 from .models import SolutionLibrary
 from .storage import Store, configure_logging
@@ -82,7 +82,8 @@ class MainWindow(QMainWindow):
         self.project_dir = Path(project_dir or Path.cwd())
         self.data_dir = Path(data_dir or self.project_dir / "data")
         self.config_path = course_config_path(self.project_dir, "10-11", sys.platform)
-        self.solutions_path = self.project_dir / "solutions.local.json"
+        self.solution_overrides = {}
+        self.solutions_path = bundled_solution_path("10-11")
         self.settings_path = self.project_dir / ("settings.windows.json" if sys.platform == "win32" else "settings.local.json")
         self.store = Store(self.data_dir)
         self.vault = vault
@@ -233,12 +234,16 @@ class MainWindow(QMainWindow):
         self.fast_demo = QCheckBox("Демо без ожидания")
         form.addWidget(self.fast_demo)
         self.solution_label = QLabel()
-        self.solution_label.setObjectName("muted")
         self.solution_label.setWordWrap(True)
         form.addWidget(self.solution_label)
-        self.solutions_button = QPushButton("Выбрать базу решений…")
+        self.solutions_button = QPushButton("Свой JSON…")
         self.solutions_button.setMinimumHeight(38)
-        form.addWidget(self.solutions_button)
+        self.builtin_button = QPushButton("Встроенная база")
+        self.builtin_button.setMinimumHeight(38)
+        solution_actions = QHBoxLayout()
+        solution_actions.addWidget(self.solutions_button)
+        solution_actions.addWidget(self.builtin_button)
+        form.addLayout(solution_actions)
         form.addStretch()
         self.explanation = QLabel(
             "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
@@ -326,6 +331,7 @@ class MainWindow(QMainWindow):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.course_group.buttonClicked.connect(lambda *_: self.course_changed())
         self.solutions_button.clicked.connect(self.choose_solutions)
+        self.builtin_button.clicked.connect(self.use_bundled_solutions)
         self.delay_min.valueChanged.connect(lambda v: self.delay_max.setValue(max(v, self.delay_max.value())))
         self.delay_max.valueChanged.connect(lambda v: self.delay_min.setValue(min(v, self.delay_min.value())))
         self.start_button.clicked.connect(self.start_run)
@@ -358,22 +364,24 @@ class MainWindow(QMainWindow):
         try:
             settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
             self.selected_ids = set(settings.get("selected_ids", []))
+            overrides = settings.get("solution_overrides", {})
+            if isinstance(overrides, dict):
+                self.solution_overrides = {key: value for key, value in overrides.items()
+                                           if key in COURSES and isinstance(value, str) and value}
             saved_course = settings.get("course", "10-11")
             if saved_course in self.course_buttons:
                 self.course_buttons[saved_course].setChecked(True)
-                self.course_changed()
+            self.course_changed()
             self.delay_min.setValue(float(settings.get("min_minutes", 1)))
             self.delay_max.setValue(float(settings.get("max_minutes", 4)))
-            candidate = settings.get("solutions_path")
-            if candidate:
-                self.solutions_path = Path(candidate)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
     def save_settings(self):
         value = {"selected_ids": list(self.selected_ids), "course": self.selected_course(),
                  "min_minutes": self.delay_min.value(),
-                 "max_minutes": self.delay_max.value(), "solutions_path": str(self.solutions_path)}
+                 "max_minutes": self.delay_max.value(),
+                 "solution_overrides": self.solution_overrides}
         try:
             self.settings_path.touch(mode=0o600, exist_ok=True)
             self.settings_path.chmod(0o600)
@@ -432,19 +440,12 @@ class MainWindow(QMainWindow):
         self.task_id_input.setPlaceholderText("Например, 5" if mode == "attestation_collect"
                                                else "Например, 1.1.5")
         self.solutions_button.setVisible(mode not in {"attestation_collect", "module_collect"})
+        self.builtin_button.setVisible(mode not in {"attestation_collect", "module_collect"}
+                                       and self.selected_course() in self.solution_overrides)
+        self.explanation.setVisible(mode not in {"attestation_collect", "module_collect"})
         if mode == "attestation_collect":
-            self.explanation.setText(
-                "Собираются только 8 задач с кодом; 2 теста пропускаются. "
-                "Для чтения условия может начаться 7-минутная попытка. "
-                "Код не вводится и не отправляется. Настройки задержки не применяются."
-            )
             self.countdown_note.setText("сбор условий")
         elif mode == "module_collect":
-            self.explanation.setText(
-                "Собираются условия обычных задач выбранного курса. "
-                "Уже сохранённые задачи пропускаются. Для чтения условия может начаться попытка. "
-                "Код не вводится и не отправляется. Настройки задержки не применяются."
-            )
             self.countdown_note.setText("сбор условий")
         else:
             self.explanation.setText(
@@ -456,6 +457,8 @@ class MainWindow(QMainWindow):
 
     def course_changed(self):
         self.config_path = course_config_path(self.project_dir, self.selected_course(), sys.platform)
+        self.solutions_path = Path(self.solution_overrides.get(self.selected_course())
+                                   or bundled_solution_path(self.selected_course()))
         self.update_solution_label()
 
     def selected_course(self):
@@ -525,46 +528,65 @@ class MainWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(self, "База решений", str(self.solutions_path), "JSON (*.json)")
         if not filename:
             return
-        try:
-            SolutionLibrary.from_file(Path(filename))
-            self.solutions_path = Path(filename)
-            self.update_solution_label()
-        except AppError as exc:
-            self.show_error(str(exc))
+        self.solution_overrides[self.selected_course()] = str(Path(filename).resolve())
+        self.solutions_path = Path(filename)
+        self.update_solution_label()
+        self.save_settings()
+
+    def use_bundled_solutions(self):
+        self.solution_overrides.pop(self.selected_course(), None)
+        self.solutions_path = bundled_solution_path(self.selected_course())
+        self.update_solution_label()
+        self.save_settings()
+
+    def set_solution_status(self, message: str, state: str):
+        colors = {"ok": ("#166534", "#DCFCE7"),
+                  "error": ("#991B1B", "#FEE2E2"),
+                  "neutral": ("#475569", "#E8EDF5")}
+        foreground, background = colors[state]
+        self.solution_label.setStyleSheet(
+            f"color: {foreground}; background: {background}; padding: 7px; border-radius: 6px;"
+        )
+        self.solution_label.setText(message)
 
     def update_solution_label(self):
         if self.mode.currentData() == "demo":
-            self.solution_label.setText("Встроенная база: две задачи и один выполненный пример.")
+            self.set_solution_status("Демо: две задачи.", "neutral")
             return
         if self.mode.currentData() == "attestation_collect":
             try:
                 bank = ConditionBank(self.data_dir / "attestation-conditions.json")
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
-                self.solution_label.setText(
+                self.set_solution_status(
                     f"Уникальных условий для выбранного курса: {bank.unique_count(course_key)}. "
-                    "База: data/attestation-conditions.json."
+                    "База: data/attestation-conditions.json.", "neutral"
                 )
             except AppError as exc:
-                self.solution_label.setText(str(exc))
+                self.set_solution_status(str(exc), "error")
             return
         if self.mode.currentData() == "module_collect":
             try:
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
                 bank = ModuleConditionBank.for_course(self.data_dir, course_key)
-                self.solution_label.setText(
+                self.set_solution_status(
                     f"Собрано задач для выбранного курса: {bank.task_count(course_key)}. "
-                    f"База: data/{module_bank_path(self.data_dir, course_key).name}."
+                    f"База: data/{module_bank_path(self.data_dir, course_key).name}.", "neutral"
                 )
             except AppError as exc:
-                self.solution_label.setText(str(exc))
+                self.set_solution_status(str(exc), "error")
             return
+        self.builtin_button.setVisible(self.selected_course() in self.solution_overrides)
+        source = (f"Свой JSON: {self.solutions_path.name}"
+                  if self.selected_course() in self.solution_overrides else "Встроенная база")
         try:
             library = SolutionLibrary.from_file(self.solutions_path)
             course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
             available = sum(key[0] == course_key for key in library.entries)
-            self.solution_label.setText(f"Для выбранного курса: {available} решений. Совпадение проверяется по курсу, ID и названию.")
-        except AppError:
-            self.solution_label.setText("Выберите JSON с решениями для выполнения очереди.")
+            if not available:
+                raise AppError("В файле нет решений для выбранного курса.")
+            self.set_solution_status(f"✓ {source} · {available} решений", "ok")
+        except AppError as exc:
+            self.set_solution_status(f"✗ {source} · {exc}", "error")
 
     def start_run(self):
         if self.worker and self.worker.isRunning():
@@ -584,6 +606,16 @@ class MainWindow(QMainWindow):
         if mode != "demo" and not self.config_path.is_file():
             self.show_error("Профиль выбранного курса не найден. Проверьте установку программы.")
             return
+        if mode in {"execute", "single"}:
+            try:
+                library = SolutionLibrary.from_file(self.solutions_path)
+                course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                if not any(key[0] == course_key for key in library.entries):
+                    raise AppError("В выбранном JSON нет решений для этого курса.")
+            except AppError as exc:
+                self.update_solution_label()
+                self.show_error(str(exc))
+                return
         if mode == "single":
             if len(selected) != 1:
                 self.show_error("Для теста одной задачи отметьте ровно один аккаунт.")

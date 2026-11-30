@@ -9,7 +9,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from mipt_auto.control import TimingPolicy
-from mipt_auto.gui import MainWindow, STYLE
+from mipt_auto.gui import MainWindow, STYLE, QFileDialog
+from mipt_auto.course_profiles import bundled_solution_path
 from mipt_auto.storage import Store
 from mipt_auto.worker import RunOptions, RunnerWorker
 from mipt_auto.qt_runtime import prepare_qt_plugins
@@ -50,6 +51,42 @@ def test_gui_selects_only_checked_accounts(app, tmp_path):
         window.mode.setCurrentIndex(window.mode.findData("single"))
         assert window.task_id_input.isVisible() is False  # Окно не показано в offscreen тесте.
         assert not window.task_id_input.isHidden()
+    finally:
+        window.close()
+
+
+def test_gui_selects_bundled_solutions_by_course_and_keeps_custom_choice(app, tmp_path, monkeypatch):
+    window = MainWindow(project_dir=tmp_path)
+    try:
+        assert window.solutions_path == bundled_solution_path("10-11")
+        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
+        assert "#166534" in window.solution_label.styleSheet()
+        assert window.builtin_button.isHidden()
+        window.course_buttons["8-9"].click()
+        assert window.solutions_path == bundled_solution_path("8-9")
+        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
+
+        custom = tmp_path / "own.json"
+        custom.write_text('[{"course_key":"python-8-9","task_id":"1.1.1",'
+                          '"title":"Пример","code":"print(1)"}]', encoding="utf-8")
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(custom), ""))
+        window.choose_solutions()
+        assert window.solutions_path == custom
+        assert window.solution_label.text().startswith("✓ Свой JSON: own.json · 1")
+        assert not window.builtin_button.isHidden()
+        window.course_buttons["10-11"].click()
+        assert window.solutions_path == bundled_solution_path("10-11")
+        window.course_buttons["8-9"].click()
+        assert window.solutions_path == custom
+
+        custom.write_text("[]", encoding="utf-8")
+        window.update_solution_label()
+        assert window.solution_label.text().startswith("✗ Свой JSON")
+        assert "#991B1B" in window.solution_label.styleSheet()
+        window.use_bundled_solutions()
+        assert window.solutions_path == bundled_solution_path("8-9")
+        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
+        assert window.builtin_button.isHidden()
     finally:
         window.close()
 
@@ -123,10 +160,10 @@ def test_gui_has_separate_attestation_collection_mode(app, tmp_path):
         window.mode.setCurrentIndex(window.mode.findData("attestation_collect"))
         assert window.mode.currentData() == "attestation_collect"
         assert window.solutions_button.isHidden()
+        assert window.builtin_button.isHidden()
         assert "Номер задачи" in window.task_id_label.text()
         assert not window.task_id_input.isHidden()
-        assert "8 задач" in window.explanation.text()
-        assert "Код не вводится" in window.explanation.text()
+        assert window.explanation.isHidden()
         assert "attestation-conditions.json" in window.solution_label.text()
     finally:
         window.close()
@@ -138,8 +175,9 @@ def test_gui_has_module_collection_mode(app, tmp_path):
         window.mode.setCurrentIndex(window.mode.findData("module_collect"))
         assert window.mode.currentData() == "module_collect"
         assert window.solutions_button.isHidden()
+        assert window.builtin_button.isHidden()
         assert "весь модуль" in window.task_id_label.text()
-        assert "Код не вводится" in window.explanation.text()
+        assert window.explanation.isHidden()
         assert "module-conditions-10-11.json" in window.solution_label.text()
     finally:
         window.close()

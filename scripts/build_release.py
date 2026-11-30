@@ -12,6 +12,7 @@ ASSETS = ("mipt-auto-macos-arm64.zip", "mipt-auto-windows-x64.zip")
 TOP_LEVEL = ("pyproject.toml", "Windows-Setup.cmd", "Windows-Start.cmd",
              "Запустить MIPT Auto.command")
 CONFIG = ("edu-observed.json", "edu-8-9.json", "site.example.json")
+BUNDLED_SOLUTIONS = ("solutions-10-11.json", "solutions-8-9.json")
 
 
 def version() -> str:
@@ -28,6 +29,7 @@ def release_files() -> list[Path]:
     if readme.is_file():
         files.append(readme)
     files += [ROOT / "config" / name for name in CONFIG]
+    files += [ROOT / "src" / "mipt_auto" / "resources" / name for name in BUNDLED_SOLUTIONS]
     files += [p for p in (ROOT / "src" / "mipt_auto").rglob("*")
               if p.is_file() and p.suffix in {".py", ".html"}]
     if not all(path.is_file() for path in files):

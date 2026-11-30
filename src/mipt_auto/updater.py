@@ -155,6 +155,8 @@ def _allowed(name: str) -> bool:
                 "Запустить MIPT Auto.command"}:
         return True
     if len(path.parts) >= 3 and path.parts[:2] == ("src", "mipt_auto"):
+        if len(path.parts) == 4 and path.parts[2] == "resources":
+            return path.name in {"solutions-10-11.json", "solutions-8-9.json"}
         return path.suffix in {".py", ".html"}
     if len(path.parts) == 2 and path.parts[0] == "config":
         return path.suffix == ".json" and path.name in {"edu-observed.json", "edu-8-9.json", "site.example.json"}

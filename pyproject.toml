@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mipt-auto"
-version = "0.3.12"
+version = "0.3.13"
 description = "Приложение macOS и Windows для согласованной работы с учебной платформой"
 requires-python = ">=3.10"
 dependencies = ["playwright>=1.51,<2", "PySide6-Essentials==6.8.3"]
@@ -20,7 +20,7 @@ mipt-auto-gui = "mipt_auto.gui:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mipt_auto = ["demo_site/*.html"]
+mipt_auto = ["demo_site/*.html", "resources/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
