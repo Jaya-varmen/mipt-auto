@@ -171,7 +171,7 @@ class RunnerWorker(QThread):
                     library = SolutionLibrary.from_file(opts.solutions_path) if opts.mode in {"execute", "single"} else None
                 timing = (TimingPolicy(0, 0, post_input_min_seconds=0, post_input_max_seconds=0)
                           if demo_url and opts.fast_demo else opts.timing)
-                condition_bank = (ConditionBank(opts.data_dir / "attestation-conditions.json")
+                condition_bank = (ConditionBank.for_course(opts.data_dir, config.course_key)
                                   if opts.mode == "attestation_collect" else
                                   ModuleConditionBank.for_course(opts.data_dir, config.course_key)
                                   if opts.mode == "module_collect" else None)
@@ -238,9 +238,13 @@ class RunnerWorker(QThread):
                                         total_condition_errors += 1
                                         self.event.emit("task_state", "Пропущена после ошибки")
                                         continue
-                                    total_conditions += 1
-                                    self.event.emit("task_state", "Условие сохранено")
-                                    self.event.emit("log", f"{task.title}: сохранено; "
+                                    if is_new:
+                                        total_conditions += 1
+                                        self.event.emit("task_state", "Новый вариант сохранён")
+                                    else:
+                                        total_existing_conditions += 1
+                                        self.event.emit("task_state", "Повтор — условие уже сохранено")
+                                    self.event.emit("log", f"{task.title}: проверено; "
                                                     f"{'новый вариант' if is_new else 'вариант уже встречался'}; "
                                                     f"отпечаток {record.fingerprint[:12]}.")
                                 if opts.mode == "module_collect" and all(

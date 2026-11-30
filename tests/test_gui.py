@@ -164,7 +164,7 @@ def test_gui_has_separate_attestation_collection_mode(app, tmp_path):
         assert "Номер задачи" in window.task_id_label.text()
         assert not window.task_id_input.isHidden()
         assert window.explanation.isHidden()
-        assert "attestation-conditions.json" in window.solution_label.text()
+        assert "attestation-conditions-10-11.json" in window.solution_label.text()
     finally:
         window.close()
 

@@ -36,6 +36,8 @@ class ModuleConditionRecord:
 class ModuleConditionBank(ConditionBank):
     """Одно условие на курс и ID задачи, независимо от аккаунта."""
 
+    schema_version = 1
+
     @classmethod
     def for_course(cls, data_dir: Path, course_key: str) -> "ModuleConditionBank":
         path = module_bank_path(data_dir, course_key)

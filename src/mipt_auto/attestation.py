@@ -21,6 +21,17 @@ from .storage import prepare_data_dir, private_json
 
 ASSESSMENT_TITLE = "Промежуточная аттестация по модулю 1"
 TASK_TITLE = re.compile(r"Задача промежуточной аттестации\s+([1-8])\b", re.I)
+ATTESTATION_BANK_NAMES = {
+    "python-10-11": "attestation-conditions-10-11.json",
+    "python-8-9": "attestation-conditions-8-9.json",
+}
+
+
+def attestation_bank_path(data_dir: Path, course_key: str) -> Path:
+    try:
+        return Path(data_dir) / ATTESTATION_BANK_NAMES[course_key]
+    except KeyError:
+        raise AppError("Неизвестный курс для базы аттестации.") from None
 
 
 def normalize_condition(value: str) -> str:
@@ -38,7 +49,6 @@ def condition_hash(text: str) -> str:
 @dataclass(frozen=True)
 class ConditionRecord:
     course_key: str
-    account_id: str
     task_number: int
     title: str
     condition: str
@@ -47,28 +57,71 @@ class ConditionRecord:
 
 
 class ConditionBank:
-    """Локальный журнал: одна запись на аккаунт и номер задачи, без паролей и email."""
+    """Уникальные варианты условий и отдельный журнал уже просмотренных аккаунтов."""
+
+    schema_version = 2
+
+    @classmethod
+    def for_course(cls, data_dir: Path, course_key: str) -> "ConditionBank":
+        path = attestation_bank_path(data_dir, course_key)
+        if path.exists():
+            return cls(path)
+        legacy = cls(Path(data_dir) / "attestation-conditions.json")
+        bank = cls(path)
+        bank.records = [record.copy() for record in legacy.records
+                        if record["course_key"] == course_key]
+        bank.seen = [item.copy() for item in legacy.seen
+                     if item["course_key"] == course_key]
+        try:
+            bank._save()
+        except OSError:
+            raise AppError("Не удалось создать базу аттестации курса; исходный файл сохранён.") from None
+        return bank
 
     def __init__(self, path: Path):
         self.path = Path(path)
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raw = {"schema_version": 1, "records": []}
+            raw = {"schema_version": 2, "records": [], "seen": []}
         except (OSError, ValueError):
             raise AppError("Не удалось прочитать базу условий аттестации; файл не изменён.") from None
-        if (not isinstance(raw, dict) or raw.get("schema_version") != 1
+        if (not isinstance(raw, dict) or raw.get("schema_version") not in {1, 2}
                 or not isinstance(raw.get("records"), list)):
             raise AppError("Неизвестный формат базы условий аттестации; файл не изменён.")
-        self.records = raw["records"]
-        if any(not isinstance(record, dict) or
-               not {"course_key", "account_id", "task_number", "title", "condition", "fingerprint", "collected_at"} <= record.keys()
-               for record in self.records):
+        required = {"course_key", "task_number", "title", "condition", "fingerprint", "collected_at"}
+        source = raw["records"]
+        if any(not isinstance(record, dict) or not required <= record.keys()
+               or not isinstance(record["task_number"], int)
+               or (raw["schema_version"] == 1 and "account_id" not in record)
+               for record in source):
             raise AppError("База условий аттестации повреждена; файл не изменён.")
+        if raw["schema_version"] == 1:
+            unique = {}
+            seen = {}
+            for record in source:
+                key = (record["course_key"], record["task_number"], record["fingerprint"])
+                unique.setdefault(key, {field: record[field] for field in required})
+                observation = (record["course_key"], record["account_id"], record["task_number"])
+                seen.setdefault(observation, {"course_key": record["course_key"],
+                                              "account_id": record["account_id"],
+                                              "task_number": record["task_number"],
+                                              "fingerprint": record["fingerprint"]})
+            self.records = list(unique.values())
+            self.seen = list(seen.values())
+        else:
+            seen = raw.get("seen")
+            required_seen = {"course_key", "account_id", "task_number", "fingerprint"}
+            if not isinstance(seen, list) or any(
+                    not isinstance(item, dict) or not required_seen <= item.keys()
+                    for item in seen):
+                raise AppError("База условий аттестации повреждена; файл не изменён.")
+            self.records = source
+            self.seen = seen
 
     def has(self, course_key: str, account_id: str, task_number: int) -> bool:
         return any(r["course_key"] == course_key and r["account_id"] == account_id
-                   and r["task_number"] == task_number for r in self.records)
+                   and r["task_number"] == task_number for r in self.seen)
 
     def add(self, course_key: str, account_id: str, task_number: int,
             title: str, condition: str) -> tuple[ConditionRecord, bool]:
@@ -76,15 +129,20 @@ class ConditionBank:
             raise AppError("Условие этой задачи для аккаунта уже сохранено.")
         normalized = normalize_condition(condition)
         fingerprint = condition_hash(normalized)
-        record = ConditionRecord(course_key, account_id, task_number, title,
-                                 normalized, fingerprint, datetime.now(timezone.utc).isoformat())
-        is_new = not any(r["course_key"] == course_key and r["fingerprint"] == fingerprint
-                         for r in self.records)
-        self.records.append(record.__dict__)
+        record = ConditionRecord(course_key, task_number, title, normalized,
+                                 fingerprint, datetime.now(timezone.utc).isoformat())
+        is_new = not any(r["course_key"] == course_key and r["task_number"] == task_number
+                         and r["fingerprint"] == fingerprint for r in self.records)
+        if is_new:
+            self.records.append(record.__dict__)
+        self.seen.append({"course_key": course_key, "account_id": account_id,
+                          "task_number": task_number, "fingerprint": fingerprint})
         try:
             self._save()
         except OSError:
-            self.records.pop()
+            self.seen.pop()
+            if is_new:
+                self.records.pop()
             raise AppError("Не удалось сохранить условие; база не изменена.") from None
         return record, is_new
 
@@ -96,7 +154,10 @@ class ConditionBank:
         descriptor, temporary = tempfile.mkstemp(prefix=".conditions-", suffix=".json", dir=self.path.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump({"schema_version": 1, "records": self.records}, stream,
+                payload = {"schema_version": self.schema_version, "records": self.records}
+                if hasattr(self, "seen"):
+                    payload["seen"] = self.seen
+                json.dump(payload, stream,
                           ensure_ascii=False, indent=2)
                 stream.write("\n")
                 stream.flush()

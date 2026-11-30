@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .accounts import AccountInput, CredentialVault, import_accounts, normalize_email, read_accounts_csv
-from .attestation import ConditionBank
+from .attestation import ConditionBank, attestation_bank_path
 from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
@@ -555,11 +555,11 @@ class MainWindow(QMainWindow):
             return
         if self.mode.currentData() == "attestation_collect":
             try:
-                bank = ConditionBank(self.data_dir / "attestation-conditions.json")
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
+                bank = ConditionBank.for_course(self.data_dir, course_key)
                 self.set_solution_status(
                     f"Уникальных условий для выбранного курса: {bank.unique_count(course_key)}. "
-                    "База: data/attestation-conditions.json.", "neutral"
+                    f"База: data/{attestation_bank_path(self.data_dir, course_key).name}.", "neutral"
                 )
             except AppError as exc:
                 self.set_solution_status(str(exc), "error")

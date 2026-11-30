@@ -1,6 +1,9 @@
+import json
+
 import pytest
 
-from mipt_auto.attestation import AttestationCollector, ConditionBank, condition_hash, normalize_condition
+from mipt_auto.attestation import (AttestationCollector, ConditionBank, attestation_bank_path,
+                                   condition_hash, normalize_condition)
 from mipt_auto.errors import AppError
 from mipt_auto.portal import Portal
 
@@ -15,7 +18,10 @@ def test_condition_bank_keeps_small_output_differences_and_resumes(tmp_path):
     assert condition_hash("Формат: a  b") != condition_hash("Формат: a b")
 
     bank.add("python-8-9", "account-a", 1, "Задача 1", first)
-    bank.add("python-8-9", "account-b", 1, "Задача 1", first)
+    _, repeated_is_new = bank.add("python-8-9", "account-b", 1, "Задача 1", first)
+    assert repeated_is_new is False
+    assert len(bank.records) == 1
+    assert len(bank.seen) == 2
     bank.add("python-8-9", "account-b", 2, "Задача 2", second)
     assert bank.unique_count("python-8-9") == 2
     assert ConditionBank(path).has("python-8-9", "account-a", 1)
@@ -24,12 +30,61 @@ def test_condition_bank_keeps_small_output_differences_and_resumes(tmp_path):
         bank.add("python-8-9", "account-a", 1, "Задача 1", first)
 
 
+def test_legacy_attestation_duplicates_migrate_to_unique_variants(tmp_path):
+    path = tmp_path / "attestation-conditions.json"
+    condition = "Найдите сумму.\nВыведите результат."
+    record = {"course_key": "python-8-9", "task_number": 1, "title": "Задача 1",
+              "condition": condition, "fingerprint": condition_hash(condition),
+              "collected_at": "2026-11-30T00:00:00+00:00"}
+    path.write_text(json.dumps({"schema_version": 1, "records": [
+        {**record, "account_id": "account-a"},
+        {**record, "account_id": "account-b"},
+    ]}), encoding="utf-8")
+    original = path.read_bytes()
+
+    bank = ConditionBank.for_course(tmp_path, "python-8-9")
+    assert len(bank.records) == 1
+    assert len(bank.seen) == 2
+    assert bank.has("python-8-9", "account-a", 1)
+    assert bank.has("python-8-9", "account-b", 1)
+    assert path.read_bytes() == original
+    _, is_new = bank.add("python-8-9", "account-c", 1, "Задача 1", condition)
+    assert is_new is False
+    saved = json.loads(bank.path.read_text(encoding="utf-8"))
+    assert saved["schema_version"] == 2
+    assert len(saved["records"]) == 1
+    assert "account_id" not in saved["records"][0]
+    assert len(saved["seen"]) == 3
+
+
 def test_condition_bank_preserves_corrupt_file(tmp_path):
     path = tmp_path / "attestation-conditions.json"
     path.write_text("broken", encoding="utf-8")
     with pytest.raises(AppError, match="не изменён"):
         ConditionBank(path)
     assert path.read_text(encoding="utf-8") == "broken"
+
+
+def test_attestation_banks_split_legacy_and_keep_account_variants(tmp_path):
+    legacy_path = tmp_path / "attestation-conditions.json"
+    legacy = ConditionBank(legacy_path)
+    legacy.add("python-8-9", "account-a", 1, "Задача 1", "Условие варианта A.")
+    legacy.add("python-8-9", "account-b", 1, "Задача 1", "Условие варианта B.")
+    legacy.add("python-10-11", "account-a", 1, "Задача 1", "Условие старшего курса.")
+    original = legacy_path.read_bytes()
+
+    younger = ConditionBank.for_course(tmp_path, "python-8-9")
+    older = ConditionBank.for_course(tmp_path, "python-10-11")
+    assert younger.path == attestation_bank_path(tmp_path, "python-8-9")
+    assert older.path == attestation_bank_path(tmp_path, "python-10-11")
+    assert len(younger.records) == 2
+    assert younger.unique_count("python-8-9") == 2
+    assert older.unique_count("python-10-11") == 1
+    assert legacy_path.read_bytes() == original
+
+    younger.add("python-8-9", "account-c", 1, "Задача 1", "Условие варианта C.")
+    assert ConditionBank.for_course(tmp_path, "python-8-9").has("python-8-9", "account-c", 1)
+    assert not ConditionBank.for_course(tmp_path, "python-10-11").has("python-10-11", "account-c", 1)
 
 
 @pytest.mark.browser
