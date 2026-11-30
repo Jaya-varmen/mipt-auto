@@ -192,7 +192,11 @@ class RunnerWorker(QThread):
                                 page = self.login_account(
                                     context, page, account, CredentialVault(opts.accounts_path)
                                 )
-                            portal = Portal(page, config, self.report_event, self.control)
+                            portal = Portal(
+                                page, config, self.report_event, self.control,
+                                transition_pause_range=(0.0, 2.0)
+                                if opts.mode in {"attestation_collect", "module_collect"} else None,
+                            )
                             if opts.mode in {"attestation_collect", "module_collect"}:
                                 if opts.mode == "attestation_collect":
                                     collector = AttestationCollector(

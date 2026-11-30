@@ -33,16 +33,19 @@ def is_visible(locator) -> bool:
 
 
 class Portal:
-    def __init__(self, page, config: Config, notify=lambda *_: None, control: RunControl | None = None):
+    def __init__(self, page, config: Config, notify=lambda *_: None, control: RunControl | None = None,
+                 transition_pause_range: tuple[float, float] | None = None):
         self.page = page
         self.config = config
         self.notify = notify
         self.control = control
+        self.transition_pause_range = transition_pause_range
         self.last_submission_trace = None
 
     def pause_before_transition(self):
-        minimum = self.config.navigation_pause_min_seconds
-        maximum = self.config.navigation_pause_max_seconds
+        minimum, maximum = (self.transition_pause_range if self.transition_pause_range is not None
+                            else (self.config.navigation_pause_min_seconds,
+                                  self.config.navigation_pause_max_seconds))
         seconds = random.SystemRandom().uniform(minimum, maximum)
         if seconds <= 0:
             return

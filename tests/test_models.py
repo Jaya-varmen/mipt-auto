@@ -91,6 +91,26 @@ def test_navigation_pause_is_7_seconds_with_virtual_clock(monkeypatch):
     assert events == [("transition_delay", 7.0)]
 
 
+def test_collection_navigation_pause_never_exceeds_two_seconds(monkeypatch):
+    from mipt_auto import portal as module
+
+    clock = [0.0]
+
+    class Page:
+        def wait_for_timeout(self, milliseconds):
+            clock[0] += milliseconds / 1000
+
+    class Random:
+        def uniform(self, minimum, maximum):
+            assert (minimum, maximum) == (0.0, 2.0)
+            return 2.0
+
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(module.random, "SystemRandom", lambda: Random())
+    Portal(Page(), Config(), transition_pause_range=(0.0, 2.0)).pause_before_transition()
+    assert 2.0 <= clock[0] < 2.2
+
+
 def test_storage_snapshots_are_separate_and_exclude_urls(tmp_path):
     with Store(tmp_path / "data") as store:
         task = Task("1.1.1", "Пример", "https://edu.mipt.ru/?token=secret")
