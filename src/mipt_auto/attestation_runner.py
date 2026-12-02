@@ -5,7 +5,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from .attestation_solutions import AttestationSolutions, UnknownAttestationBank
 from .control import Cancelled
-from .errors import AppError
+from .errors import AppError, EditorMismatch
 from .models import Result, Solution
 
 
@@ -50,6 +50,11 @@ def run_attestation(portal, collector, tasks, library: AttestationSolutions,
                                        timing=timing, control=control)
         except Cancelled:
             raise
+        except EditorMismatch as exc:
+            result.skipped_errors += 1
+            notify("task_state", "Код не совпал · задача пропущена без отправки")
+            notify("log", f"ПА {task.task_id}: {exc} Перехожу к следующей задаче.")
+            continue
         except (AppError, PlaywrightError) as exc:
             notify("task_state", "Ошибка · ожидаю решения оператора")
             if on_error is None or not on_error(task, exc):

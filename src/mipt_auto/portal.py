@@ -566,8 +566,8 @@ class Portal:
                     break
                 except EditorMismatch:
                     if write_attempt == 2:
-                        raise AppError("Не удалось полностью ввести код после трёх попыток. "
-                                       "Отправки не было; проверьте редактор вручную.") from None
+                        raise EditorMismatch("Не удалось полностью ввести код после трёх попыток. "
+                                             "Отправки не было.") from None
                     self.notify("phase", f"Ввод кода прервался: очищаю и повторяю ({write_attempt + 1}/2)")
                     self.verify_task(task)
                     if self.attempt_state(timeout_seconds=3) != "active":
@@ -592,8 +592,8 @@ class Portal:
                     break
                 except EditorMismatch:
                     if repair == 2:
-                        raise AppError("Код не совпал с JSON после трёх проверок. "
-                                       "Отправки не было; проверьте редактор вручную.") from None
+                        raise EditorMismatch("Код не совпал с JSON после трёх проверок. "
+                                             "Отправки не было.") from None
                     self.notify("phase", f"Код неполный: очищаю редактор и вставляю заново ({repair + 1}/2)")
                     self.verify_task(task)
                     if self.attempt_state(timeout_seconds=3) != "active":

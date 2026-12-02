@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from playwright.sync_api import Error as PlaywrightError
 
 from .control import Cancelled, RunControl, TimingPolicy
-from .errors import AppError
+from .errors import AppError, EditorMismatch
 from .models import Result
 
 
@@ -46,6 +46,12 @@ def run_sequence(portal, tasks, library, store, control: RunControl,
             state = portal.execute_one(task, solution, store, lambda *_: True, timing=timing, control=control)
         except Cancelled:
             raise
+        except EditorMismatch as exc:
+            result.skipped_errors += 1
+            notify("task_state", "Код не совпал · задача пропущена без отправки")
+            notify("log", f"{task.task_id}: {exc} Перехожу к следующей задаче.")
+            previous_accepted = False
+            continue
         except (AppError, PlaywrightError) as exc:
             if on_error is None:
                 raise

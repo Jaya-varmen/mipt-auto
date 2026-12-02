@@ -4,7 +4,7 @@ import time
 import pytest
 
 from mipt_auto.control import Cancelled, RunControl, TimingPolicy
-from mipt_auto.errors import AppError
+from mipt_auto.errors import AppError, EditorMismatch
 from mipt_auto.models import Result, Solution, SolutionLibrary
 from mipt_auto.portal import Portal
 from mipt_auto.runner import run_sequence
@@ -176,6 +176,38 @@ def test_queue_waits_for_operator_after_task_error_and_keeps_next_task():
     assert (result.accepted, result.skipped_errors, result.stopped) == (1, 1, "")
     assert portal.opened == ["1.1.1", "1.1.2"]
     assert decisions == [("1.1.1", "Редактор не готов")]
+
+
+def test_persistent_editor_mismatch_skips_task_without_operator():
+    from mipt_auto.models import Task
+
+    tasks = [Task("1.1.1", "Первое", "https://example.test/1"),
+             Task("1.1.2", "Второе", "https://example.test/2")]
+    solutions = SolutionLibrary([Solution("demo", t.task_id, t.title, "print(1)") for t in tasks])
+
+    class PortalStub:
+        config = type("Config", (), {"course_key": "demo"})()
+
+        def __init__(self):
+            self.opened = []
+
+        def open_task(self, task):
+            self.opened.append(task.task_id)
+
+        def execute_one(self, task, *_args, **_kwargs):
+            if task.task_id == "1.1.1":
+                raise EditorMismatch("Код не совпал; отправки не было")
+            return Result.ACCEPTED
+
+    class StoreStub:
+        def was_accepted(self, *_args):
+            return False
+
+    portal = PortalStub()
+    result = run_sequence(portal, tasks, solutions, StoreStub(), RunControl(), fast_timing(),
+                          on_error=lambda *_: pytest.fail("Не нужно ждать оператора"))
+    assert (result.accepted, result.skipped_errors, result.stopped) == (1, 1, "")
+    assert portal.opened == ["1.1.1", "1.1.2"]
 
 
 def test_unknown_result_requires_operator_before_skipping():

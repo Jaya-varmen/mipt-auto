@@ -1,9 +1,11 @@
 from pathlib import Path
+import pytest
 
 from mipt_auto.attestation import ConditionBank
 from mipt_auto.attestation_runner import run_attestation
 from mipt_auto.attestation_solutions import (AttestationSolutions, UnknownAttestationBank,
                                              unknown_path)
+from mipt_auto.errors import EditorMismatch
 from mipt_auto.models import Result, Task
 
 
@@ -63,3 +65,37 @@ def test_unknown_attestation_variants_are_separate_by_course(tmp_path):
     assert older.add(1, "Одинаковое условие")
     assert younger.path != older.path
     assert len(younger.records) == len(older.records) == 1
+
+
+def test_attestation_skips_persistent_editor_mismatch_without_operator(tmp_path):
+    class Portal:
+        config = type("Config", (), {"course_key": "python-8-9"})()
+
+        def execute_one(self, task, *_args, **_kwargs):
+            if task.task_id == "1":
+                raise EditorMismatch("Код не совпал; отправки не было")
+            return Result.ACCEPTED
+
+    class Collector:
+        def collect_one(self, task):
+            return f"Условие {task.task_id}"
+
+    class Library:
+        def find(self, *_args):
+            return "print(1)"
+
+    class Store:
+        def was_accepted(self, *_args):
+            return False
+
+    class Control:
+        def check(self):
+            pass
+
+    tasks = [Task(str(i), f"Задача промежуточной аттестации {i}",
+                  f"https://example.test/{i}") for i in (1, 2)]
+    unknown = UnknownAttestationBank(unknown_path(tmp_path, "python-8-9"), "python-8-9")
+    result = run_attestation(Portal(), Collector(), tasks, Library(), unknown,
+                             Store(), Control(), None,
+                             on_error=lambda *_: pytest.fail("Не нужно ждать оператора"))
+    assert (result.accepted, result.skipped_errors, result.stopped) == (1, 1, "")
