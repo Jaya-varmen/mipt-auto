@@ -248,6 +248,13 @@ class Portal:
         return self.monaco_rendered_lines(editor).get(index)
 
     def verify_monaco_rendered(self, editor, expected_lines: list[str]):
+        # После паузы фокус может оказаться вне редактора. Без фокуса PageDown
+        # прокрутит страницу, и часть виртуализированных строк останется непроверенной.
+        lines = editor.locator(".view-lines").filter(visible=True)
+        if lines.count() == 1:
+            lines.click(position={"x": 40, "y": 18}, timeout=1500)
+        else:
+            editor.click(position={"x": 120, "y": 24}, timeout=1500)
         self.page.keyboard.press("Meta+ArrowUp" if sys.platform == "darwin" else "Control+Home")
         self.page.wait_for_timeout(50)
         checked = set()
@@ -255,6 +262,8 @@ class Portal:
             if self.control:
                 self.control.check()
             for index, text in self.monaco_rendered_lines(editor).items():
+                if index >= len(expected_lines) and text:
+                    raise AppError("В Monaco обнаружен лишний текст после решения. Код не отправлен.")
                 if 0 <= index < len(expected_lines):
                     if text != expected_lines[index]:
                         raise AppError(f"Текст Monaco отличается от решения в строке {index + 1}. Код не отправлен.")
@@ -371,6 +380,23 @@ class Portal:
             matches = inserted.replace("\r\n", "\n").rstrip("\n") == code.replace("\r\n", "\n").rstrip("\n")
         if kind != "monaco" and not matches:
             raise AppError("Не удалось подтвердить полный текст в редакторе. Код не отправлен.")
+
+    def verify_editor_content(self, code: str):
+        """Повторная сверка непосредственно перед отправкой, после всех задержек."""
+        expected = code.replace("\r\n", "\n")
+        kind = self.config.execution["editor_kind"]
+        editor = one_visible(self.execution_locator("editor"), "редактор перед отправкой", timeout_ms=30000)
+        if kind == "monaco":
+            actual = self.monaco_text(editor)
+            if actual is not None:
+                if actual.replace("\r\n", "\n") != expected:
+                    raise AppError("Код в Monaco изменился после ввода. Отправка отменена.")
+            else:
+                self.verify_monaco_rendered(editor, expected.split("\n"))
+            return
+        actual = editor.input_value() if kind == "textarea" else editor.inner_text()
+        if actual.replace("\r\n", "\n").rstrip("\n") != expected.rstrip("\n"):
+            raise AppError("Код в редакторе изменился после ввода. Отправка отменена.")
 
     def execution_scope(self):
         frame_css = self.config.execution.get("frame_css")
@@ -550,6 +576,8 @@ class Portal:
             submit_button = self.submit_button()
             if not submit_button.is_enabled():
                 raise AppError("Проверка кода недоступна: попытка могла истечь. Код не отправлен.")
+            self.notify("phase", "Повторно сверяю весь код перед отправкой")
+            self.verify_editor_content(solution.code)
             trace = {"click_event_seen": None, "same_origin_requests": {}, "same_origin_responses": {}}
             self.last_submission_trace = trace
 

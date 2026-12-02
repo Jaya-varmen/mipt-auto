@@ -63,6 +63,26 @@ def test_execution_only_once(page, config, tmp_path, mode, code, expected):
         assert store.recent_runs()[0]["state"] == expected.value
 
 
+def test_execution_never_submits_code_changed_after_input(page, config, tmp_path):
+    portal, tasks = prepare(page, config)
+    task = tasks[0]
+    portal.open_task(task)
+    original_fill = portal.fill_editor
+
+    def truncate_after_fill(code):
+        original_fill(code)
+        page.locator("#code").evaluate("el => el.value = 'print(1)'")
+
+    portal.fill_editor = truncate_after_fill
+    with Store(tmp_path / "data") as store:
+        with pytest.raises(AppError, match="Отправка отменена"):
+            portal.execute_one(task, Solution("demo", task.task_id, task.title,
+                                              "print('Привет, стенд!')\n"),
+                               store, lambda *_: True)
+        assert page.evaluate("window.demoSubmissions") == 0
+        assert store.recent_runs()[0]["state"] == "interrupted"
+
+
 def test_accepted_result_in_shadow_component(page, config):
     page.goto(config.base_url)
     page.set_content('''<h2 class="title_course">Задача 1.1.5. Псевдоним участника</h2>

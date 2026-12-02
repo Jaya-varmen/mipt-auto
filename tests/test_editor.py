@@ -1,6 +1,7 @@
 import pytest
 
 from mipt_auto.diagnostics import capture_editor_structure
+from mipt_auto.errors import AppError
 from mipt_auto.portal import Portal
 
 pytestmark = pytest.mark.browser
@@ -118,6 +119,41 @@ def test_editor_replaces_existing_multiline_code_before_typing(page, config):
     code = 'for i in range(3):\n    print(i)\n'
     Portal(page, config).fill_editor(code)
     assert page.locator('textarea.inputarea').input_value() == code
+
+
+def test_final_editor_check_rejects_code_truncated_after_input(page, config):
+    page.goto(config.base_url)
+    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+        <div class="view-lines" style="width:500px;height:180px">
+          <div class="view-line" style="top:0px;height:20px">print(1)</div>
+        </div></div>
+        <textarea class="inputarea" style="position:absolute;width:1px;height:1px"></textarea>
+        <script>
+          const input = document.querySelector('.inputarea');
+          document.querySelector('.view-lines').onclick = () => input.focus();
+          window.monaco = {editor:{getModels:() => [{getValue:() => input.value}]}};
+          input.value = 'print(1)\\nprint(2)\\n';
+        </script>''')
+    config.execution['editor_kind'] = 'monaco'
+    config.execution['editor'] = {'css': '.monaco-editor'}
+    portal = Portal(page, config)
+    code = 'print(1)\nprint(2)\n'
+    portal.verify_editor_content(code)
+    page.locator('.inputarea').evaluate("el => el.value = 'print(1)\\n'")
+    with pytest.raises(AppError, match="Отправка отменена"):
+        portal.verify_editor_content(code)
+
+
+def test_final_editor_check_rejects_truncation_without_monaco_model(page, config):
+    page.goto(config.base_url)
+    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+        <div class="view-lines" style="width:500px;height:180px">
+          <div class="view-line" style="top:0px;height:20px">print(1)</div>
+        </div></div>''')
+    config.execution['editor_kind'] = 'monaco'
+    config.execution['editor'] = {'css': '.monaco-editor'}
+    with pytest.raises(AppError, match="Не удалось проверить все строки"):
+        Portal(page, config).verify_editor_content('print(1)\nprint(2)\n')
 
 
 def test_editor_removes_automatic_indent_and_preserves_elif_alignment(page, config):
