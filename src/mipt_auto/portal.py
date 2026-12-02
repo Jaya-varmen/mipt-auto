@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .config import Config, LocatorSpec, origin
-from .errors import AppError
+from .errors import AppError, EditorMismatch
 from .control import Cancelled, RunControl, TimingPolicy
 from .models import Result, Solution, Task, normalize_title, parse_task_title
 
@@ -263,16 +263,16 @@ class Portal:
                 self.control.check()
             for index, text in self.monaco_rendered_lines(editor).items():
                 if index >= len(expected_lines) and text:
-                    raise AppError("В Monaco обнаружен лишний текст после решения. Код не отправлен.")
+                    raise EditorMismatch("В Monaco обнаружен лишний текст после решения. Код не отправлен.")
                 if 0 <= index < len(expected_lines):
                     if text != expected_lines[index]:
-                        raise AppError(f"Текст Monaco отличается от решения в строке {index + 1}. Код не отправлен.")
+                        raise EditorMismatch(f"Текст Monaco отличается от решения в строке {index + 1}. Код не отправлен.")
                     checked.add(index)
             if len(checked) == len(expected_lines):
                 return
             self.page.keyboard.press("PageDown")
             self.page.wait_for_timeout(50)
-        raise AppError(f"Не удалось проверить все строки Monaco ({len(checked)} из {len(expected_lines)}). Код не отправлен.")
+        raise EditorMismatch(f"Не удалось проверить все строки Monaco ({len(checked)} из {len(expected_lines)}). Код не отправлен.")
 
     def fill_monaco_lines(self, editor, code: str):
         """Enter добавляет отступ автоматически; перед каждой строкой удаляем его."""
@@ -291,31 +291,31 @@ class Portal:
                 current = (self.monaco_text(editor) if model_available
                            else self.monaco_line(editor, index))
                 if current is None or (model_available and not current.startswith(prefix)):
-                    raise AppError(f"Редактор Monaco изменил строки перед строкой {index + 1}. Код не отправлен.")
+                    raise EditorMismatch(f"Редактор Monaco изменил строки перед строкой {index + 1}. Код не отправлен.")
                 for _ in range(50):
                     indentation = current[len(prefix):] if model_available else current
                     if not indentation:
                         break
                     if not indentation.isspace() or "\n" in indentation:
-                        raise AppError("Редактор Monaco добавил неожиданный текст. Код не отправлен.")
+                        raise EditorMismatch("Редактор Monaco добавил неожиданный текст. Код не отправлен.")
                     self.page.keyboard.press("Backspace")
                     updated = (self.monaco_text(editor) if model_available
                                else self.monaco_line_shorter(editor, index, len(current)))
                     if updated is None or len(updated) >= len(current):
-                        raise AppError(f"Не удалось убрать автоматический отступ Monaco в строке {index + 1}. Код не отправлен.")
+                        raise EditorMismatch(f"Не удалось убрать автоматический отступ Monaco в строке {index + 1}. Код не отправлен.")
                     current = updated
                 else:
-                    raise AppError("Слишком большой автоматический отступ Monaco. Код не отправлен.")
+                    raise EditorMismatch("Слишком большой автоматический отступ Monaco. Код не отправлен.")
                 if model_available and current != prefix:
-                    raise AppError("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
+                    raise EditorMismatch("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
                 if not model_available and self.monaco_line(editor, index, "") != "":
-                    raise AppError("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
+                    raise EditorMismatch("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
             if line:
                 self.page.keyboard.insert_text(line)
                 prefix += line
             model = self.monaco_text(editor)
             if (model is not None and model != prefix) or (model is None and self.monaco_line(editor, index, line) != line):
-                raise AppError(f"Текст в Monaco отличается от решения после строки {index + 1}. Код не отправлен.")
+                raise EditorMismatch(f"Текст в Monaco отличается от решения после строки {index + 1}. Код не отправлен.")
         if self.monaco_text(editor) is None:
             self.verify_monaco_rendered(editor, lines)
 
@@ -342,7 +342,7 @@ class Portal:
                     if rendered and set(rendered) == {0} and rendered[0] == "":
                         return
                 self.page.wait_for_timeout(100)
-        raise AppError("Не удалось полностью удалить прежний код из Monaco. Новый код не вводился и не отправлен.")
+        raise EditorMismatch("Не удалось полностью удалить прежний код из Monaco. Новый код не вводился и не отправлен.")
 
     def fill_editor(self, code: str):
         kind = self.config.execution["editor_kind"]
@@ -379,7 +379,7 @@ class Portal:
             inserted = editor.input_value() if kind == "textarea" else editor.inner_text()
             matches = inserted.replace("\r\n", "\n").rstrip("\n") == code.replace("\r\n", "\n").rstrip("\n")
         if kind != "monaco" and not matches:
-            raise AppError("Не удалось подтвердить полный текст в редакторе. Код не отправлен.")
+            raise EditorMismatch("Не удалось подтвердить полный текст в редакторе. Код не отправлен.")
 
     def verify_editor_content(self, code: str):
         """Повторная сверка непосредственно перед отправкой, после всех задержек."""
@@ -390,13 +390,13 @@ class Portal:
             actual = self.monaco_text(editor)
             if actual is not None:
                 if actual.replace("\r\n", "\n") != expected:
-                    raise AppError("Код в Monaco изменился после ввода. Отправка отменена.")
+                    raise EditorMismatch("Код в Monaco изменился после ввода. Отправка отменена.")
             else:
                 self.verify_monaco_rendered(editor, expected.split("\n"))
             return
         actual = editor.input_value() if kind == "textarea" else editor.inner_text()
         if actual.replace("\r\n", "\n").rstrip("\n") != expected.rstrip("\n"):
-            raise AppError("Код в редакторе изменился после ввода. Отправка отменена.")
+            raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
 
     def execution_scope(self):
         frame_css = self.config.execution.get("frame_css")
@@ -560,7 +560,18 @@ class Portal:
                 self.notify("phase", "Продолжаю уже открытую попытку")
             control.check()
             self.notify("phase", "Ввожу решение в редактор")
-            self.fill_editor(solution.code)
+            for write_attempt in range(3):
+                try:
+                    self.fill_editor(solution.code)
+                    break
+                except EditorMismatch:
+                    if write_attempt == 2:
+                        raise AppError("Не удалось полностью ввести код после трёх попыток. "
+                                       "Отправки не было; проверьте редактор вручную.") from None
+                    self.notify("phase", f"Ввод кода прервался: очищаю и повторяю ({write_attempt + 1}/2)")
+                    self.verify_task(task)
+                    if self.attempt_state(timeout_seconds=3) != "active":
+                        raise AppError("Попытка завершилась до повторного ввода. Код не отправлен.")
             post_delay = timing.choose_post_input() if timing else 0
             if post_delay > 0:
                 self.notify("post_delay", round(post_delay, 1))
@@ -573,11 +584,32 @@ class Portal:
             self.verify_task(task)
             if self.accepted_marker() or self.rejected_marker():
                 raise AppError("Обнаружен старый результат. Отправка остановлена.")
+            for repair in range(3):
+                control.check()
+                self.notify("phase", "Повторно сверяю весь код перед отправкой")
+                try:
+                    self.verify_editor_content(solution.code)
+                    break
+                except EditorMismatch:
+                    if repair == 2:
+                        raise AppError("Код не совпал с JSON после трёх проверок. "
+                                       "Отправки не было; проверьте редактор вручную.") from None
+                    self.notify("phase", f"Код неполный: очищаю редактор и вставляю заново ({repair + 1}/2)")
+                    self.verify_task(task)
+                    if self.attempt_state(timeout_seconds=3) != "active":
+                        raise AppError("Попытка завершилась до повторного ввода. Код не отправлен.")
+                    self.fill_editor(solution.code)
+                    if timing:
+                        retry_delay = timing.choose_post_input()
+                        if retry_delay > 0:
+                            self.notify("post_delay", round(retry_delay, 1))
+                            control.wait_until(time.monotonic() + retry_delay, self.page,
+                                               remaining=remaining if state == "ready" or self.config.execution.get("timer") else None,
+                                               reserve_seconds=timing.reserve_seconds,
+                                               wall_deadline=time.time() + retry_delay)
             submit_button = self.submit_button()
             if not submit_button.is_enabled():
                 raise AppError("Проверка кода недоступна: попытка могла истечь. Код не отправлен.")
-            self.notify("phase", "Повторно сверяю весь код перед отправкой")
-            self.verify_editor_content(solution.code)
             trace = {"click_event_seen": None, "same_origin_requests": {}, "same_origin_responses": {}}
             self.last_submission_trace = trace
 

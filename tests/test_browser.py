@@ -3,7 +3,7 @@ import json
 import pytest
 
 from mipt_auto.diagnostics import capture_structure
-from mipt_auto.errors import AppError
+from mipt_auto.errors import AppError, EditorMismatch
 from mipt_auto.models import Result, Solution, Task
 from mipt_auto.portal import Portal
 from mipt_auto.storage import Store
@@ -63,19 +63,67 @@ def test_execution_only_once(page, config, tmp_path, mode, code, expected):
         assert store.recent_runs()[0]["state"] == expected.value
 
 
-def test_execution_never_submits_code_changed_after_input(page, config, tmp_path):
+def test_execution_repairs_code_changed_after_input_before_submitting(page, config, tmp_path):
+    portal, tasks = prepare(page, config)
+    task = tasks[0]
+    portal.open_task(task)
+    original_fill = portal.fill_editor
+    fill_count = 0
+
+    def truncate_after_fill(code):
+        nonlocal fill_count
+        fill_count += 1
+        original_fill(code)
+        if fill_count == 1:
+            page.locator("#code").evaluate("el => el.value = 'print(1)'")
+
+    portal.fill_editor = truncate_after_fill
+    with Store(tmp_path / "data") as store:
+        result = portal.execute_one(task, Solution("demo", task.task_id, task.title,
+                                                   "print('Привет, стенд!')\n"),
+                                    store, lambda *_: True)
+        assert result == Result.ACCEPTED
+        assert fill_count == 2
+        assert page.evaluate("window.demoSubmissions") == 1
+
+
+def test_execution_retries_interrupted_editor_input(page, config, tmp_path):
+    portal, tasks = prepare(page, config)
+    task = tasks[0]
+    portal.open_task(task)
+    original_fill = portal.fill_editor
+    attempts = 0
+
+    def fail_once(code):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise EditorMismatch("Редактор ввёл не весь код")
+        original_fill(code)
+
+    portal.fill_editor = fail_once
+    with Store(tmp_path / "data") as store:
+        result = portal.execute_one(task, Solution("demo", task.task_id, task.title,
+                                                   "print('Привет, стенд!')\n"),
+                                    store, lambda *_: True)
+    assert result == Result.ACCEPTED
+    assert attempts == 2
+    assert page.evaluate("window.demoSubmissions") == 1
+
+
+def test_execution_never_submits_persistently_truncated_code(page, config, tmp_path):
     portal, tasks = prepare(page, config)
     task = tasks[0]
     portal.open_task(task)
     original_fill = portal.fill_editor
 
-    def truncate_after_fill(code):
+    def always_truncate(code):
         original_fill(code)
         page.locator("#code").evaluate("el => el.value = 'print(1)'")
 
-    portal.fill_editor = truncate_after_fill
+    portal.fill_editor = always_truncate
     with Store(tmp_path / "data") as store:
-        with pytest.raises(AppError, match="Отправка отменена"):
+        with pytest.raises(AppError, match="после трёх проверок"):
             portal.execute_one(task, Solution("demo", task.task_id, task.title,
                                               "print('Привет, стенд!')\n"),
                                store, lambda *_: True)
