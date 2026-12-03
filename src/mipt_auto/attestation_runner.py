@@ -56,7 +56,7 @@ def run_attestation(portal, collector, tasks, library: AttestationSolutions,
             notify("log", f"ПА {task.task_id}: {exc} Перехожу к следующей задаче.")
             continue
         except (AppError, PlaywrightError) as exc:
-            notify("task_state", "Ошибка · ожидаю решения оператора")
+            notify("task_state", "Ошибка выполнения задачи")
             if on_error is None or not on_error(task, exc):
                 result.stopped = "error"
                 return result
@@ -70,7 +70,7 @@ def run_attestation(portal, collector, tasks, library: AttestationSolutions,
             result.rejected += 1
             notify("task_state", "Решение не принято · следующая задача")
         elif state in {Result.TIMEOUT, Result.UNKNOWN}:
-            notify("task_state", "Результат не подтверждён · ожидаю решения оператора")
+            notify("task_state", "Результат не подтверждён")
             if on_error is None or not on_error(task, state):
                 result.stopped = state.value
                 return result

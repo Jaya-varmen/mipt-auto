@@ -32,6 +32,13 @@ def is_visible(locator) -> bool:
     return count == 1 and locator.is_visible()
 
 
+# Разрешаем подробности на новой строке и после знака препинания в карточке результата.
+ACCEPTED_TEXT = re.compile(
+    r"^\s*(?:[✓✔✅]\s*)?(?:решение\s+(?:принято|прошло\s+проверку)|задача\s+решена)"
+    r"(?:\s*$|[.!](?:\s|$)|\s*\n)", re.I,
+)
+
+
 class Portal:
     def __init__(self, page, config: Config, notify=lambda *_: None, control: RunControl | None = None,
                  transition_pause_range: tuple[float, float] | None = None):
@@ -212,11 +219,51 @@ class Portal:
 
     def monaco_text(self, editor) -> str | None:
         """EditContext.text содержит лишь фрагмент и не является моделью Monaco."""
-        return editor.evaluate("""root => {
-            const models = globalThis.monaco?.editor?.getModels?.() || [];
-            if (models.length === 1) return models[0].getValue();
-            return null;
+        value = editor.evaluate("""root => {
+            const editors = globalThis.monaco?.editor?.getEditors?.() || [];
+            const bound = editors.filter(e => e.getDomNode() === root || root.contains(e.getDomNode()));
+            return bound.length === 1 ? bound[0].getModel()?.getValue() ?? null : null;
         }""")
+        return value.replace("\r\n", "\n") if value is not None else None
+
+    def focus_monaco(self, editor):
+        lines = editor.locator(".view-lines").filter(visible=True)
+        surface = lines if lines.count() == 1 else editor
+        surface.click(position={"x": 40 if surface is lines else 120, "y": 12}, timeout=1500)
+        # Фокус внутри Shadow DOM проверяем относительно корня самого редактора.
+        focus_field = """root => {
+            const doc = root.getRootNode();
+            let field = doc.activeElement;
+            if (!field || field === doc.body || field === doc.host || !root.contains(field)) {
+                const input = root.querySelector('.native-edit-context, textarea.inputarea');
+                if (input) { input.focus(); field = doc.activeElement; }
+            }
+            return !!field && (root.contains(field) || (
+                field.matches('textarea.inputarea') && doc.querySelectorAll('.monaco-editor').length === 1));
+        }"""
+        deadline = time.monotonic() + 2
+        while not editor.evaluate(focus_field):
+            if self.control:
+                self.control.check()
+            if time.monotonic() >= deadline:
+                raise EditorMismatch("Фокус ввода не перешёл в Monaco.")
+            surface.click(position={"x": 40 if surface is lines else 120, "y": 12}, timeout=1500)
+            self.page.wait_for_timeout(100)
+
+    def monaco_selection(self, editor, action, code=None):
+        """Обмен через обработчик Monaco, без системного буфера обмена."""
+        self.focus_monaco(editor)
+        self.page.keyboard.press("ControlOrMeta+A")
+        return editor.evaluate("""(root, {action, code}) => {
+            const field = root.getRootNode().activeElement;
+            if (!field || !root.contains(field)) return null;
+            const data = new DataTransfer();
+            if (action === 'paste') data.setData('text/plain', code);
+            const event = new ClipboardEvent(action, {clipboardData:data, bubbles:true, cancelable:true});
+            field.dispatchEvent(event);
+            if (action === 'paste') return event.defaultPrevented;
+            return data.types.includes('text/plain') ? data.getData('text/plain') : null;
+        }""", {"action": action, "code": code})
 
     def monaco_rendered_lines(self, editor) -> dict[int, str]:
         """Monaco отдаёт номер видимой строки через top/height, пробелы — как NBSP."""
@@ -269,7 +316,12 @@ class Portal:
                         raise EditorMismatch(f"Текст Monaco отличается от решения в строке {index + 1}. Код не отправлен.")
                     checked.add(index)
             if len(checked) == len(expected_lines):
-                return
+                self.page.keyboard.press("Meta+ArrowDown" if sys.platform == "darwin" else "Control+End")
+                self.page.wait_for_timeout(80)
+                tail = self.monaco_rendered_lines(editor)
+                if tail and max(tail) == len(expected_lines) - 1:
+                    return
+                raise EditorMismatch("Конец кода в Monaco не совпал с решением.")
             self.page.keyboard.press("PageDown")
             self.page.wait_for_timeout(50)
         raise EditorMismatch(f"Не удалось проверить все строки Monaco ({len(checked)} из {len(expected_lines)}). Код не отправлен.")
@@ -324,11 +376,7 @@ class Portal:
         for _ in range(3):
             if self.control:
                 self.control.check()
-            lines = editor.locator(".view-lines").filter(visible=True)
-            if lines.count() == 1:
-                lines.click(position={"x": 40, "y": 18}, timeout=1500)
-            else:
-                editor.click(position={"x": 120, "y": 24}, timeout=1500)
+            self.focus_monaco(editor)
             self.page.keyboard.press("ControlOrMeta+A")
             self.page.keyboard.press("Backspace")
             for _ in range(20):
@@ -347,29 +395,11 @@ class Portal:
     def fill_editor(self, code: str):
         kind = self.config.execution["editor_kind"]
         if kind == "monaco":
-            # Поле ввода Monaco может жить вне корня редактора. Не ждём его:
-            # кликаем по видимой строке кода и проверяем содержимое после ввода.
-            editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=30000)
-            activation_deadline = time.monotonic() + 15
-            self.notify("phase", "Ввожу код в видимую область Monaco")
-            while True:
-                if self.control:
-                    self.control.check()
-                try:
-                    lines = editor.locator(".view-lines").filter(visible=True)
-                    if lines.count() == 1:
-                        lines.click(position={"x": 40, "y": 18}, timeout=1000)
-                    else:
-                        editor.click(position={"x": 120, "y": 24}, timeout=1000)
-                    if self.monaco_text(editor) is not None or self.monaco_rendered_lines(editor):
-                        self.fill_monaco_lines(editor, code)
-                        return
-                except PlaywrightError:
-                    # Перерисовка во время активации допускает повтор.
-                    pass
-                if time.monotonic() >= activation_deadline:
-                    raise AppError("Не удалось подтвердить код в Monaco. Код не отправлен.")
-                self.page.wait_for_timeout(250)
+            editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
+            self.notify("phase", "Вставляю решение целиком в Monaco")
+            if self.monaco_selection(editor, "paste", code):
+                return
+            self.fill_monaco_lines(editor, code)
         else:
             editor = one_visible(self.execution_locator("editor"), "редактор")
             actual = editor.evaluate("e => ({tag:e.tagName.toLowerCase(), editable:e.isContentEditable})")
@@ -388,6 +418,8 @@ class Portal:
         editor = one_visible(self.execution_locator("editor"), "редактор перед отправкой", timeout_ms=30000)
         if kind == "monaco":
             actual = self.monaco_text(editor)
+            if actual is None:
+                actual = self.monaco_selection(editor, "copy")
             if actual is not None:
                 if actual.replace("\r\n", "\n") != expected:
                     raise EditorMismatch("Код в Monaco изменился после ввода. Отправка отменена.")
@@ -395,7 +427,7 @@ class Portal:
                 self.verify_monaco_rendered(editor, expected.split("\n"))
             return
         actual = editor.input_value() if kind == "textarea" else editor.inner_text()
-        if actual.replace("\r\n", "\n").rstrip("\n") != expected.rstrip("\n"):
+        if actual.replace("\r\n", "\n") != expected:
             raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
 
     def execution_scope(self):
@@ -445,12 +477,19 @@ class Portal:
 
     def accepted_marker(self):
         configured = self.execution_locator("accepted").filter(visible=True)
-        if is_visible(configured):
-            return configured
-        host = self.execution_scope().locator("web-component-trenajer")
-        scope = host if host.count() == 1 else self.execution_scope()
-        fallback = scope.get_by_text("Решение принято", exact=True).filter(visible=True)
-        return fallback if is_visible(fallback) else None
+        output_text = "el => !el.closest('pre, code, .monaco-editor, [role=log]') && !el.querySelector('pre, code, [role=log]')"
+        for marker in configured.all():
+            if marker.evaluate(output_text):
+                return marker
+        scope = self.execution_scope()
+        outputs = scope.locator("[role=status], [role=alert], [id$='-content-output']")
+        candidates = outputs.get_by_text(ACCEPTED_TEXT).or_(scope.locator("[role=status], [role=alert]").filter(
+            has_text=ACCEPTED_TEXT)).or_(scope.locator("web-component-trenajer").get_by_text(
+                "Решение принято", exact=True)).filter(visible=True)
+        for marker in candidates.all():
+            if marker.evaluate(output_text) and ACCEPTED_TEXT.match(marker.inner_text()):
+                return marker
+        return None
 
     def rejected_marker(self):
         if self.config.execution.get("rejected"):
@@ -510,6 +549,10 @@ class Portal:
         if (solution.course_key != self.config.course_key or solution.task_id != task.task_id
                 or normalize_title(solution.title) != normalize_title(task.title) or not solution.code.strip()):
             raise AppError("Решение не соответствует курсу и задаче.")
+        try:
+            compile(solution.code, "<решение>", "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as exc:
+            raise AppError(f"Ошибка синтаксиса Python в базе решений, строка {getattr(exc, 'lineno', None) or '?'}.") from None
         self.notify("phase", "Проверяю заголовок задачи")
         self.verify_task(task)
         if self.accepted_marker() or self.rejected_marker():
@@ -560,56 +603,46 @@ class Portal:
                 self.notify("phase", "Продолжаю уже открытую попытку")
             control.check()
             self.notify("phase", "Ввожу решение в редактор")
-            for write_attempt in range(3):
-                try:
-                    self.fill_editor(solution.code)
-                    break
-                except EditorMismatch:
-                    if write_attempt == 2:
-                        raise EditorMismatch("Не удалось полностью ввести код после трёх попыток. "
-                                             "Отправки не было.") from None
-                    self.notify("phase", f"Ввод кода прервался: очищаю и повторяю ({write_attempt + 1}/2)")
-                    self.verify_task(task)
-                    if self.attempt_state(timeout_seconds=3) != "active":
-                        raise AppError("Попытка завершилась до повторного ввода. Код не отправлен.")
-            post_delay = timing.choose_post_input() if timing else 0
-            if post_delay > 0:
-                self.notify("post_delay", round(post_delay, 1))
-                store.transition(run_id, "post_delay")
-                post_deadline = time.monotonic() + post_delay
-                post_wall_deadline = time.time() + post_delay
-                known_remaining = remaining if state == "ready" or self.config.execution.get("timer") else None
-                control.wait_until(post_deadline, self.page, remaining=known_remaining,
-                                   reserve_seconds=timing.reserve_seconds, wall_deadline=post_wall_deadline)
-            self.verify_task(task)
-            if self.accepted_marker() or self.rejected_marker():
-                raise AppError("Обнаружен старый результат. Отправка остановлена.")
-            for repair in range(3):
+            for attempt in range(1, 4):
                 control.check()
-                self.notify("phase", "Повторно сверяю весь код перед отправкой")
+                self.verify_task(task)
+                if self.accepted_marker() or self.rejected_marker():
+                    raise AppError("На странице уже есть результат. Отправка остановлена.")
+                if attempt > 1 and self.attempt_state(timeout_seconds=8) != "active":
+                    raise EditorMismatch("Попытка завершилась до повторного ввода. Код не отправлен.")
                 try:
+                    if attempt == 3 and self.config.execution["editor_kind"] == "monaco":
+                        self.notify("phase", "Ввожу решение построчно после двух неудачных вставок")
+                        editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
+                        self.fill_monaco_lines(editor, solution.code)
+                    else:
+                        self.fill_editor(solution.code)
                     self.verify_editor_content(solution.code)
-                    break
-                except EditorMismatch:
-                    if repair == 2:
-                        raise EditorMismatch("Код не совпал с JSON после трёх проверок. "
-                                             "Отправки не было.") from None
-                    self.notify("phase", f"Код неполный: очищаю редактор и вставляю заново ({repair + 1}/2)")
+                    post_delay = timing.choose_post_input() if timing else 0
+                    if post_delay > 0:
+                        self.notify("post_delay", round(post_delay, 1))
+                        store.transition(run_id, "post_delay")
+                        control.wait_until(time.monotonic() + post_delay, self.page,
+                                           remaining=remaining if state == "ready" or self.config.execution.get("timer") else None,
+                                           reserve_seconds=timing.reserve_seconds,
+                                           wall_deadline=time.time() + post_delay)
+                    submit_button = self.submit_button()
                     self.verify_task(task)
-                    if self.attempt_state(timeout_seconds=3) != "active":
-                        raise AppError("Попытка завершилась до повторного ввода. Код не отправлен.")
-                    self.fill_editor(solution.code)
-                    if timing:
-                        retry_delay = timing.choose_post_input()
-                        if retry_delay > 0:
-                            self.notify("post_delay", round(retry_delay, 1))
-                            control.wait_until(time.monotonic() + retry_delay, self.page,
-                                               remaining=remaining if state == "ready" or self.config.execution.get("timer") else None,
-                                               reserve_seconds=timing.reserve_seconds,
-                                               wall_deadline=time.time() + retry_delay)
-            submit_button = self.submit_button()
-            if not submit_button.is_enabled():
-                raise AppError("Проверка кода недоступна: попытка могла истечь. Код не отправлен.")
+                    if self.accepted_marker() or self.rejected_marker():
+                        raise AppError("На странице уже есть результат. Отправка остановлена.")
+                    self.notify("phase", "Сверяю весь код перед отправкой")
+                    self.verify_editor_content(solution.code)
+                    if not submit_button.is_enabled():
+                        raise EditorMismatch("Кнопка проверки недоступна.")
+                    break
+                except Cancelled:
+                    raise
+                except (AppError, PlaywrightError) as exc:
+                    control.check()
+                    reason = str(exc) if isinstance(exc, AppError) else "Редактор браузера недоступен."
+                    if self.page.is_closed() or attempt == 3:
+                        raise EditorMismatch(f"Ввод не подтверждён ({attempt}/3). {reason} Код не отправлен.") from exc
+                    self.notify("phase", f"{reason} Повторяю ввод ({attempt + 1}/3).")
             trace = {"click_event_seen": None, "same_origin_requests": {}, "same_origin_responses": {}}
             self.last_submission_trace = trace
 
@@ -638,13 +671,16 @@ class Portal:
             control.check()
             submitted = True  # Даже ошибка click не доказывает, что отправки не было.
             try:
-                submit_button.click()
                 try:
-                    trace["click_event_seen"] = self.page.evaluate("window.__miptSubmitClickSeen === true")
-                except PlaywrightError:
-                    pass
-                store.transition(run_id, "waiting")
-                result = self.wait_result(task, control)
+                    submit_button.click()
+                    store.transition(run_id, "waiting")
+                    result = self.wait_result(task, control)
+                except Cancelled:
+                    raise
+                except (AppError, PlaywrightError):
+                    result = Result.UNKNOWN
+                if result in {Result.UNKNOWN, Result.TIMEOUT} and self.course_confirms_completion(task, control):
+                    result = Result.ACCEPTED
             finally:
                 if trace["click_event_seen"] is None:
                     try:
@@ -662,6 +698,48 @@ class Portal:
             store.transition(run_id, Result.UNKNOWN.value if submitted else Result.INTERRUPTED.value)
             raise
 
+    def course_confirms_completion(self, task, control):
+        """Сверяем отметку выполнения по ссылке именно этой задачи в программе курса."""
+        marker = self.config.collection.get("statuses", {}).get("completed")
+        if not marker or not self.config.course_url or self.page.is_closed():
+            return False
+        self.notify("phase", "Сверяю выполнение задачи в программе курса")
+        course = None
+        try:
+            control.check()
+            course = self.page.context.new_page()
+            course.goto(self.config.course_url, wait_until="domcontentloaded", timeout=15000)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                control.check()
+                if course.url.rstrip("/") != self.config.course_url.rstrip("/"):
+                    return False
+                scope = course.locator(self.config.collection.get("scope_css") or "body")
+                # ПА находится в отдельном разделе за пределами обычного модуля.
+                if task.task_id.isdigit():
+                    scope = course.locator("body")
+                rows = scope.locator("a[href]" if task.task_id.isdigit() else self.config.collection.get("row_css") or "a")
+                complete = rows.evaluate_all(r"""(rows, cfg) => {
+                    const path = url => url.replace(/\/$/, '');
+                    const matches = rows.filter(row => {
+                        const link = row.matches('a[href]') ? row : row.querySelector('a[href]');
+                        return link && path(link.href) === path(cfg.url);
+                    });
+                    return matches.length === 1 && !!matches[0].querySelector(cfg.marker)
+                        && !(cfg.pending && matches[0].querySelector(cfg.pending));
+                }""", {"url": task.url, "marker": marker,
+                       "pending": self.config.collection.get("statuses", {}).get("incomplete")})
+                if complete:
+                    self.notify("log", f"{task.task_id}: выполнение подтверждено отметкой в программе курса.")
+                    return True
+                course.wait_for_timeout(300)
+        except PlaywrightError:
+            pass
+        finally:
+            if course and not course.is_closed():
+                course.close()
+        return False
+
     def wait_result(self, task: Task, control: RunControl | None = None) -> Result:
         deadline = time.monotonic() + self.config.result_timeout_ms / 1000
         while time.monotonic() < deadline:
@@ -675,7 +753,7 @@ class Portal:
                 return Result.UNKNOWN
             if good:
                 # Цвет сам по себе не является доказательством принятия.
-                return Result.ACCEPTED if " ".join(accepted.inner_text().split()) == "Решение принято" else Result.UNKNOWN
+                return Result.ACCEPTED if ACCEPTED_TEXT.match(accepted.inner_text()) else Result.UNKNOWN
             if bad:
                 return Result.REJECTED
             self.page.wait_for_timeout(100)

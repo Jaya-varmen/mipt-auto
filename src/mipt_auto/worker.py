@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
@@ -16,7 +16,6 @@ from .browser import account_session, browser_engine
 from .config import load_config
 from .control import Cancelled, RunControl, TimingPolicy
 from .demo import demo_config, demo_server
-from .diagnostics import capture_editor_structure
 from .errors import AppError
 from .login import authenticated_page, prepare_login, wait_for_automatic_login
 from .models import Result, Solution, SolutionLibrary
@@ -56,7 +55,6 @@ class RunnerWorker(QThread):
     event = Signal(str, object)
     needs_user = Signal(str, bool)
     needs_login_retry = Signal(str)
-    needs_recovery = Signal(str)
     completed = Signal(str, bool)
 
     def __init__(self, options: RunOptions, parent=None):
@@ -95,32 +93,33 @@ class RunnerWorker(QThread):
         self.control.check()
         self.event.emit("resumed", None)
 
-    def ask_recovery(self, task, problem, page) -> bool:
-        """Оставляем браузер и аккаунт открытыми до явного решения оператора."""
+    def skip_failed_task(self, task, problem, page):
+        self.control.check()
         if page.is_closed():
             return False
         if isinstance(problem, Result):
-            reason = ("Результат не появился за время ожидания" if problem == Result.TIMEOUT
-                      else "Результат проверки неоднозначен")
+            reason = "Результат отправки не подтверждён. Повторной отправки не будет."
         else:
-            reason = str(problem) if isinstance(problem, AppError) else "Ошибка браузера"
-        self.resume_event.clear()
-        self.needs_recovery.emit(
-            f"{task.task_id}: {reason}\nПроверьте задачу в открытом браузере. "
-            "Кнопка «Продолжить после ошибки» пропустит её и откроет следующую "
-            "без повторной авторизации и отправки."
-        )
-        while not self.resume_event.is_set():
-            self.control.check()
-            if page.is_closed():
-                return False
-            try:
-                page.wait_for_timeout(100)
-            except PlaywrightError:
-                return False
-        self.control.check()
-        self.event.emit("resumed", None)
+            reason = str(problem) if isinstance(problem, AppError) else "Ошибка браузера."
+        self.report_event("log", f"{task.task_id}: {reason} Задача пропущена.")
         return True
+
+    @contextmanager
+    def account_errors(self, browser, failures, account):
+        try:
+            yield
+        except Cancelled:
+            raise
+        except (AppError, PlaywrightError) as exc:
+            self.control.check()
+            if not browser.is_connected():
+                raise AppError("Браузер закрылся. Выполнение остановлено.") from exc
+            reason = str(exc) if isinstance(exc, AppError) else "Ошибка вкладки браузера."
+            failures.append(account["email"])
+            self.report_event("log", f"{account['email']}: {reason} Обработка аккаунта завершена.")
+
+    def course_unavailable(self, _message):
+        raise AppError("Не удалось автоматически открыть модуль выбранного курса.")
 
     def login_account(self, context, page, account, vault):
         """После кнопки продолжения повторяем автоматические шаги в том же контексте."""
@@ -195,10 +194,11 @@ class RunnerWorker(QThread):
                     total_existing_conditions = 0
                     total_condition_errors = 0
                     attestation_reports = []
+                    account_failures = []
                     for index, account in enumerate(opts.accounts):
                         self.control.check()
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"]})
-                        with account_session(browser, config) as (context, page):
+                        with self.account_errors(browser, account_failures, account), account_session(browser, config) as (context, page):
                             if not demo_url:
                                 page = self.login_account(
                                     context, page, account, CredentialVault(opts.accounts_path)
@@ -218,12 +218,12 @@ class RunnerWorker(QThread):
                                     result = run_attestation(
                                         portal, collector, tasks, attestation_library, unknown_bank,
                                         store, self.control, timing, self.report_event,
-                                        on_error=lambda task, problem: self.ask_recovery(task, problem, page),
+                                        on_error=lambda task, problem: self.skip_failed_task(task, problem, page),
                                     )
                                 attestation_reports.append(
                                     f"{account['email']}: {result.points}/30 подтверждённых баллов; "
                                     f"новых принятых: {result.accepted}; без решения: {result.missing}; "
-                                    f"отклонено: {result.rejected}")
+                                    f"отклонено: {result.rejected}; пропущено после ошибки: {result.skipped_errors}")
                                 if result.stopped:
                                     raise AppError("Прохождение ПА остановлено из-за неподтверждённого результата. "
                                                    "Проверьте браузер перед новым запуском.")
@@ -234,8 +234,7 @@ class RunnerWorker(QThread):
                                         portal, opts.data_dir / "attestation-diagnostic.json")
                                     tasks = collector.collect_tasks()
                                 else:
-                                    portal.navigate(lambda text: self.ask_user(
-                                        text.replace("Enter", "«Продолжить»"), page))
+                                    portal.navigate(self.course_unavailable)
                                     collector = ModuleConditionCollector(
                                         portal, opts.data_dir / "module-diagnostic.json")
                                     tasks = portal.collect_tasks()
@@ -262,10 +261,11 @@ class RunnerWorker(QThread):
                                         record, is_new = condition_bank.add(
                                             config.course_key, account["id"], key, task.title, condition
                                         )
+                                    except Cancelled:
+                                        raise
                                     except (AppError, PlaywrightError) as exc:
-                                        self.event.emit("task_state", "Ошибка сбора — ожидаю решения оператора")
-                                        if not self.ask_recovery(task, exc, page):
-                                            raise AppError("Сбор условий остановлен: браузер закрыт.") from None
+                                        if not self.skip_failed_task(task, exc, page):
+                                            raise AppError("Вкладка сбора условий закрыта.") from exc
                                         total_condition_errors += 1
                                         self.event.emit("task_state", "Пропущена после ошибки")
                                         continue
@@ -284,7 +284,7 @@ class RunnerWorker(QThread):
                                                     "Остальные аккаунты не нужны.")
                                     break
                                 continue
-                            portal.navigate(lambda text: self.ask_user(text.replace("Enter", "«Продолжить»"), page))
+                            portal.navigate(self.course_unavailable)
                             self.control.check()
                             required_ids = ({task_id for course_key, task_id in library.entries
                                              if course_key == config.course_key}
@@ -299,72 +299,38 @@ class RunnerWorker(QThread):
                                 if opts.mode == "read":
                                     self.event.emit("log", f"Список прочитан: {len(tasks)} задач.")
                                     continue
-                                try:
-                                    result = run_sequence(
-                                        portal, tasks, library, store, self.control, timing, self.report_event,
-                                        on_error=(lambda task, problem: self.ask_recovery(task, problem, page))
-                                        if opts.mode in {"execute", "demo"} else None,
-                                        continue_on_rejected=opts.mode in {"execute", "demo"},
-                                    )
-                                except (AppError, PlaywrightError) as exc:
-                                    if not page.is_closed():
-                                        diagnostic_note = ""
-                                        try:
-                                            diagnostic_path = (opts.data_dir / "editor-diagnostic.json").resolve()
-                                            capture_editor_structure(page, config, diagnostic_path)
-                                            diagnostic_note = f"\nДиагностика редактора: {diagnostic_path}"
-                                        except (AppError, PlaywrightError, OSError):
-                                            pass
-                                        try:
-                                            self.ask_user(
-                                                f"{exc if isinstance(exc, AppError) else 'Ошибка браузера'}\n"
-                                                "Попытка остановлена. Проверьте открытый браузер вручную; "
-                                                f"затем нажмите «Закрыть браузер».{diagnostic_note}",
-                                                page, inspection=True,
-                                            )
-                                        except PlaywrightError:
-                                            pass
-                                    raise
+                                result = run_sequence(
+                                    portal, tasks, library, store, self.control, timing, self.report_event,
+                                    on_error=lambda task, problem: self.skip_failed_task(task, problem, page),
+                                    continue_on_rejected=True,
+                                )
                                 total_accepted += result.accepted
                                 total_completed += result.completed
                                 total_missing += result.missing
                                 total_rejected += result.rejected
                                 total_skipped_errors += result.skipped_errors
                                 if result.stopped:
-                                    reason = ("Результат проверки не подтверждён за время ожидания"
-                                              if result.stopped == "timeout" else f"Результат: {result.stopped}")
-                                    if not page.is_closed():
-                                        diagnostic_note = ""
-                                        try:
-                                            diagnostic_path = (opts.data_dir / "editor-diagnostic.json").resolve()
-                                            capture_editor_structure(page, config, diagnostic_path, portal.last_submission_trace)
-                                            diagnostic_note = f" Диагностика: {diagnostic_path}."
-                                        except (AppError, PlaywrightError, OSError):
-                                            pass
-                                        self.ask_user(
-                                            f"{reason}. Очередь остановлена. "
-                                            "Проверьте открытый браузер вручную; затем нажмите «Закрыть браузер»."
-                                            f"{diagnostic_note}",
-                                            page, inspection=True,
-                                        )
-                                    raise AppError(f"{reason}. Повторной отправки нет.")
+                                    raise AppError("Обработка задач аккаунта прервана.")
+                    if len(account_failures) == len(opts.accounts):
+                        raise AppError("Ни один аккаунт не обработан до конца. Причины указаны в журнале.")
+                    account_note = f" Прервано аккаунтов: {len(account_failures)}." if account_failures else ""
                     if opts.mode == "attestation_run":
                         self.completed.emit(
                             "Прохождение ПА завершено. " + " | ".join(attestation_reports) +
-                            f". Неизвестные условия: {unknown_bank.path.resolve()}", True)
+                            f". Неизвестные условия: {unknown_bank.path.resolve()}.{account_note}", True)
                     elif opts.mode in {"attestation_collect", "module_collect"}:
                         self.completed.emit(
                             f"Сбор завершён. Новых записей: {total_conditions}; уже собраны: "
                             f"{total_existing_conditions}; пропущены после ошибки: {total_condition_errors}; "
                             f"собрано задач для курса: "
                             f"{condition_bank.task_count(config.course_key) if opts.mode == 'module_collect' else condition_bank.unique_count(config.course_key)}. "
-                            f"Файл: {condition_bank.path.resolve()}", True
+                            f"Файл: {condition_bank.path.resolve()}.{account_note}", True
                         )
                     else:
                         self.completed.emit(
                             f"Готово. Принято: {total_accepted}; уже выполнены: {total_completed}; "
                             f"без решения: {total_missing}; отклонено: {total_rejected}; "
-                            f"пропущено после ошибки: {total_skipped_errors}.", True)
+                            f"пропущено после ошибки: {total_skipped_errors}.{account_note}", True)
         except Cancelled:
             self.completed.emit("Остановлено оператором. Неопределённую отправку проверьте на сайте.", False)
         except AppError as exc:

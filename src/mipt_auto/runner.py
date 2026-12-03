@@ -55,7 +55,7 @@ def run_sequence(portal, tasks, library, store, control: RunControl,
         except (AppError, PlaywrightError) as exc:
             if on_error is None:
                 raise
-            notify("task_state", "Ошибка — ожидаю решения оператора")
+            notify("task_state", "Ошибка выполнения задачи")
             if not on_error(task, exc):
                 result.stopped = "error"
                 return result

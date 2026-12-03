@@ -247,11 +247,7 @@ class MainWindow(QMainWindow):
         solution_actions.addWidget(self.builtin_button)
         form.addLayout(solution_actions)
         form.addStretch()
-        self.explanation = QLabel(
-            "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
-            "затем открывается следующая задача. При ошибке или неизвестном результате "
-            "проверьте браузер и нажмите «Продолжить после ошибки» для пропуска задачи."
-        )
+        self.explanation = QLabel()
         self.explanation.setWordWrap(True)
         self.explanation.setObjectName("muted")
         form.addWidget(self.explanation)
@@ -455,9 +451,7 @@ class MainWindow(QMainWindow):
             self.countdown_note.setText("до отправки")
         else:
             self.explanation.setText(
-                "Выполненные задачи пропускаются. Отклонённое решение отмечается в журнале, "
-                "затем открывается следующая задача. При ошибке или неизвестном результате "
-                "проверьте браузер и нажмите «Продолжить после ошибки» для пропуска задачи."
+                "При сбое ввода программа пробует ещё раз. Пропущенные задачи отмечаются в журнале."
             )
             self.countdown_note.setText("до отправки")
 
@@ -676,7 +670,6 @@ class MainWindow(QMainWindow):
         self.worker.event.connect(self.handle_event)
         self.worker.needs_user.connect(self.request_user)
         self.worker.needs_login_retry.connect(self.request_login_retry)
-        self.worker.needs_recovery.connect(self.request_recovery)
         self.worker.completed.connect(self.run_completed)
         self.worker.finished.connect(self.worker_finished)
         self.accounts_box.setEnabled(False)
@@ -765,14 +758,6 @@ class MainWindow(QMainWindow):
         self.continue_button.setText("Продолжить вход")
         self.continue_button.setEnabled(True)
         self.status.setText("Ожидаю продолжения входа")
-
-    def request_recovery(self, message):
-        self.prompt_label.setText(message)
-        self.prompt_label.show()
-        self.continue_button.setText("Продолжить после ошибки")
-        self.continue_button.setEnabled(True)
-        self.status.setText("Ожидаю решения по ошибке")
-        self.append_log("Пауза после ошибки задачи: браузер и вход сохранены.")
 
     def continue_run(self):
         if self.worker:

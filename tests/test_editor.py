@@ -16,7 +16,7 @@ def test_editor_uses_native_edit_context_without_clipboard(page, config):
           document.querySelector('.monaco-editor').addEventListener('click', () => field.focus());
           const ec = new EditContext({text:'old code', selectionStart:0, selectionEnd:8});
           field.editContext = ec;
-          window.monaco = {editor:{getModels:() => [{getValue:() => ec.text}]}};
+          window.monaco = {editor:{getEditors:() => [{getDomNode:() => document.querySelector(".monaco-editor"), getModel:() => ({getValue:() => ec.text})}]}};
           ec.addEventListener('textupdate', () => {field.textContent = ec.text;});
           field.addEventListener('keydown', e => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'a') {
@@ -45,7 +45,7 @@ def test_editor_waits_for_monaco_input_after_shell_appears(page, config):
             root.addEventListener('click', () => field.focus());
             const ec = new EditContext({text:'', selectionStart:0, selectionEnd:0});
             field.editContext = ec;
-            window.monaco = {editor:{getModels:() => [{getValue:() => ec.text}]}};
+            window.monaco = {editor:{getEditors:() => [{getDomNode:() => document.querySelector(".monaco-editor"), getModel:() => ({getValue:() => ec.text})}]}};
             ec.addEventListener('textupdate', () => {field.textContent = ec.text;});
             field.addEventListener('keydown', e => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'a') {
@@ -73,7 +73,7 @@ def test_editor_uses_input_outside_monaco_and_clicks_past_line_numbers(page, con
         <script>
           const root = document.querySelector('.monaco-editor');
           const input = document.querySelector('textarea.inputarea');
-          window.monaco = {editor:{getModels:() => [{getValue:() => input.value}]}};
+          window.monaco = {editor:{getEditors:() => [{getDomNode:() => document.querySelector(".monaco-editor"), getModel:() => ({getValue:() => input.value})}]}};
           root.querySelector('.view-lines').addEventListener('click', () => input.focus());
           input.addEventListener('input', () => {
             const lines = root.querySelector('.view-lines');
@@ -94,7 +94,7 @@ def test_editor_uses_input_outside_monaco_and_clicks_past_line_numbers(page, con
 
 def test_editor_replaces_existing_multiline_code_before_typing(page, config):
     page.goto(config.base_url)
-    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+    page.set_content('''<div class="monaco-editor" tabindex="0" style="width:600px;height:200px">
         <div class="view-lines" style="width:500px;height:180px"></div></div>
         <textarea class="inputarea" role="textbox" style="width:1px;height:1px;opacity:0"></textarea>
         <script>
@@ -112,7 +112,7 @@ def test_editor_replaces_existing_multiline_code_before_typing(page, config):
           input.value = 'if old:\\n    print(1)\\nelse:\\n    print(2)\\n';
           render();
           input.addEventListener('input', render);
-          window.monaco = {editor:{getModels:() => [{getValue:() => input.value}]}};
+          window.monaco = {editor:{getEditors:() => [{getDomNode:() => document.querySelector(".monaco-editor"), getModel:() => ({getValue:() => input.value})}]}};
         </script>''')
     config.execution['editor_kind'] = 'monaco'
     config.execution['editor'] = {'css': '.monaco-editor'}
@@ -123,7 +123,7 @@ def test_editor_replaces_existing_multiline_code_before_typing(page, config):
 
 def test_final_editor_check_rejects_code_truncated_after_input(page, config):
     page.goto(config.base_url)
-    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+    page.set_content('''<div class="monaco-editor" tabindex="0" style="width:600px;height:200px">
         <div class="view-lines" style="width:500px;height:180px">
           <div class="view-line" style="top:0px;height:20px">print(1)</div>
         </div></div>
@@ -131,7 +131,7 @@ def test_final_editor_check_rejects_code_truncated_after_input(page, config):
         <script>
           const input = document.querySelector('.inputarea');
           document.querySelector('.view-lines').onclick = () => input.focus();
-          window.monaco = {editor:{getModels:() => [{getValue:() => input.value}]}};
+          window.monaco = {editor:{getEditors:() => [{getDomNode:() => document.querySelector(".monaco-editor"), getModel:() => ({getValue:() => input.value})}]}};
           input.value = 'print(1)\\nprint(2)\\n';
         </script>''')
     config.execution['editor_kind'] = 'monaco'
@@ -146,7 +146,7 @@ def test_final_editor_check_rejects_code_truncated_after_input(page, config):
 
 def test_final_editor_check_rejects_truncation_without_monaco_model(page, config):
     page.goto(config.base_url)
-    page.set_content('''<div class="monaco-editor" style="width:600px;height:200px">
+    page.set_content('''<div class="monaco-editor" tabindex="0" style="width:600px;height:200px">
         <div class="view-lines" style="width:500px;height:180px">
           <div class="view-line" style="top:0px;height:20px">print(1)</div>
         </div></div>''')
@@ -255,3 +255,11 @@ def test_real_portal_rejected_message_is_detected_in_output_panel(page, config):
     marker = Portal(page, config).rejected_marker()
     assert marker is not None
     assert marker.inner_text() == "Решение не прошло проверку"
+
+
+def test_output_program_prints_success_phrase_but_task_not_confirmed(page, config):
+    page.goto(config.base_url)
+    page.set_content("""<div id="test-content-output" role="tabpanel">
+        <pre>Решение принято</pre></div>""")
+    config.execution["accepted"] = {"scope_css": "[role=tabpanel]", "text": "Решение принято"}
+    assert Portal(page, config).accepted_marker() is None

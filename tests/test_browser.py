@@ -123,7 +123,7 @@ def test_execution_never_submits_persistently_truncated_code(page, config, tmp_p
 
     portal.fill_editor = always_truncate
     with Store(tmp_path / "data") as store:
-        with pytest.raises(AppError, match="после трёх проверок"):
+        with pytest.raises(AppError, match="3/3"):
             portal.execute_one(task, Solution("demo", task.task_id, task.title,
                                               "print('Привет, стенд!')\n"),
                                store, lambda *_: True)
@@ -228,3 +228,21 @@ def test_contexts_do_not_share_auth(browser, demo_url):
     finally:
         first.close()
         second.close()
+
+
+def test_course_completion_confirms_only_submitted_task_after_timeout(page, config, tmp_path):
+    portal, tasks = prepare(page, config)
+    task = tasks[0]
+    page.goto(task.url + "?result=timeout")
+    # В списке уже выполнена другая задача. У нашей галочка появляется позже.
+    overview = f"""<div id="tasks">
+        <div class="task"><a href="/task/1.1.2">Другая</a><i data-status="completed"></i></div>
+        <div class="task"><a href="{task.url}">Текущая</a><i id="state"></i></div></div>
+        <script>setTimeout(() => state.dataset.status = 'completed', 600)</script>"""
+    page.context.route(config.course_url, lambda route: route.fulfill(body=overview, content_type="text/html"))
+    with Store(tmp_path) as store:
+        result = portal.execute_one(task, Solution("demo", task.task_id, task.title, "print(1)"), store, lambda *_: True)
+        assert result == Result.ACCEPTED
+        assert store.was_accepted("demo", task.task_id)
+    assert page.evaluate("window.demoSubmissions") == 1
+    assert page.context.pages == [page]

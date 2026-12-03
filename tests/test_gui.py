@@ -130,17 +130,14 @@ def test_gui_keeps_inspection_action_explicit(app, tmp_path):
         window.close()
 
 
-def test_gui_offers_continue_after_task_error(app, tmp_path):
-    window = MainWindow(project_dir=tmp_path)
-    try:
-        window.request_recovery("Ошибка задачи. Следующая будет открыта после подтверждения.")
-        assert window.continue_button.text() == "Продолжить после ошибки"
-        assert window.continue_button.isEnabled()
-        assert window.status.text() == "Ожидаю решения по ошибке"
-        window.run_completed("Готово", True)
-        assert window.continue_button.text() == "Продолжить после входа"
-    finally:
-        window.close()
+def test_worker_continues_after_unconfirmed_result(app):
+    from mipt_auto.models import Result, Task
+    worker = RunnerWorker(RunOptions(accounts=[]))
+    events = []
+    worker.event.connect(lambda kind, message: events.append((kind, message)))
+    page = type("Page", (), {"is_closed": lambda self: False})()
+    assert worker.skip_failed_task(Task("1.1.9", "Маскирование", ""), Result.TIMEOUT, page)
+    assert events[0][0] == "log" and "1.1.9" in events[0][1]
 
 
 def test_gui_offers_automatic_login_retry(app, tmp_path):
