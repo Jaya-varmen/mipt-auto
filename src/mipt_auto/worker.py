@@ -16,7 +16,7 @@ from .browser import account_session, browser_engine
 from .config import load_config
 from .control import Cancelled, RunControl, TimingPolicy
 from .demo import demo_config, demo_server
-from .errors import AppError
+from .errors import AppError, TaskUnavailable
 from .login import authenticated_page, prepare_login, wait_for_automatic_login
 from .models import LESSON_MINIMUM, MANDATORY_IDS, MandatoryProgress, Result, Solution, SolutionLibrary
 from .module_conditions import ModuleConditionBank, ModuleConditionCollector
@@ -28,12 +28,12 @@ from .storage import Store
 def select_single_task(tasks, task_id, library, course_key):
     matches = [task for task in tasks if task.task_id == task_id]
     if len(matches) != 1:
-        raise AppError("Выбранная задача не найдена в модуле.")
+        raise TaskUnavailable("Выбранная задача не найдена в модуле.")
     task = matches[0]
     if task.status == "completed":
-        raise AppError("Эта задача уже отмечена выполненной. Выберите невыполненную задачу для теста.")
+        raise TaskUnavailable("Эта задача уже отмечена выполненной. Выберите невыполненную задачу для теста.")
     if library.find(course_key, task) is None:
-        raise AppError("В базе нет решения для выбранных курса, ID и названия задачи.")
+        raise TaskUnavailable("В базе нет решения для выбранных курса, ID и названия задачи.")
     return [task]
 
 
@@ -182,7 +182,6 @@ class RunnerWorker(QThread):
             if ready is not None:
                 self.event.emit("log", "Вход на edu.mipt.ru подтверждён.")
                 return ready
-            self.report_incident("Ожидание входа", message)
             self.ask_user(
                 f"{account['email']}\n{message}\n"
                 "После нужного ручного шага нажмите «Продолжить вход»: "
@@ -256,7 +255,7 @@ class RunnerWorker(QThread):
                         if self.diagnostics:
                             self.diagnostics.update(reset=("task", "solution", "editor", "submission", "page", "attempt", "login_failure"),
                                                     account_index=index + 1, account_count=len(opts.accounts),
-                                                    login=True, phase="Вход в аккаунт")
+                                                    login=not demo_url, phase="Открытие курса" if demo_url else "Вход в аккаунт")
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"], "id": account["id"]})
                         with self.account_errors(browser, account_failures, account), account_session(browser, config) as (context, page):
                             if not demo_url:
@@ -327,7 +326,7 @@ class RunnerWorker(QThread):
                                 if opts.task_id:
                                     tasks = [task for task in tasks if task.task_id == opts.task_id]
                                     if not tasks:
-                                        raise AppError("Выбранная задача не найдена в модуле.")
+                                        raise TaskUnavailable("Выбранная задача не найдена в модуле.")
                                 self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": "Не собрано"}
                                                           for t in tasks])
                                 self.task_urls = {t.task_id: t.url for t in tasks}
@@ -407,7 +406,8 @@ class RunnerWorker(QThread):
                                 if result.stopped:
                                     raise AppError("Обработка задач аккаунта прервана.")
                     if len(account_failures) == len(opts.accounts):
-                        raise AppError("Ни один аккаунт не обработан до конца. Причины указаны в журнале.")
+                        self.completed.emit("Ни один аккаунт не обработан до конца. Причины указаны в журнале.", False)
+                        return
                     account_note = f" Прервано аккаунтов: {len(account_failures)}." if account_failures else ""
                     if opts.mode == "attestation_run":
                         self.completed.emit(

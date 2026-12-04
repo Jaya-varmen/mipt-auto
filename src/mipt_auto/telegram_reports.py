@@ -117,6 +117,31 @@ def send_document(settings, reports):
         raise DeliveryError(f"Нет подтверждения доставки ({type(exc).__name__}).") from None
 
 
+_LEGACY_TASK_NOTICES = frozenset({
+    "В базе нет решения для выбранных курса, ID и названия задачи.",
+    "Выбранная задача не найдена в модуле.",
+    "Эта задача уже отмечена выполненной. Выберите невыполненную задачу для теста.",
+    "Для этого курса и ID нужно ровно одно решение.",
+    "Название задачи не совпадает с библиотекой решений.",
+    "В выбранном JSON нет решений для этого курса.",
+    "В файле нет решений для выбранного курса.",
+    "В JSON аттестации нет ни одного заполненного решения. Добавьте код в поле code.",
+    "Ни один аккаунт не обработан до конца. Причины указаны в журнале.",
+})
+
+
+def _is_local_notice(report):
+    if report["kind"] == "Ожидание входа" or report.get("context", {}).get("login") is True:
+        return True
+    exceptions = report.get("exceptions")
+    if exceptions:
+        error = exceptions[0]
+        return error["type"] == "TaskUnavailable" or (
+            error["type"] == "AppError" and error.get("message") in _LEGACY_TASK_NOTICES
+        )
+    return report.get("summary") in _LEGACY_TASK_NOTICES
+
+
 class TelegramOutbox:
     def __init__(self, directory, notice=lambda _: None, send=send_document):
         self.directory = Path(directory)
@@ -175,7 +200,7 @@ class TelegramOutbox:
         self.notice(message)
 
     def put(self, report, destination=None):
-        if not self.settings.enabled:
+        if not self.settings.enabled or _is_local_notice(report):
             return
         category = report["kind"]
         if exceptions := report.get("exceptions"):
@@ -213,8 +238,12 @@ class TelegramOutbox:
                                  "ORDER BY rowid LIMIT 10", (destination, row[0], now)).fetchall()
             ids = [(r[0],) for r in records]
             db.executemany("UPDATE reports SET ready=? WHERE id=?", [(now + 90, key) for key, in ids])
+        # Старые версии сохраняли и штатные события, иногда в одной сводке со сбоями.
+        reports = [json.loads(body) for _, _, body in records]
+        outgoing = [report for report in reports if not _is_local_notice(report)]
         try:
-            self.send(settings, [json.loads(r[2]) for r in records])
+            if outgoing:
+                self.send(settings, outgoing)
         except DeliveryError as exc:
             tries = max(r[1] for r in records)
             retry = max(exc.retry_after, min(600, 5 * 2 ** min(tries, 7)))
@@ -228,7 +257,8 @@ class TelegramOutbox:
             return False
         with self.database() as db:
             db.executemany("DELETE FROM reports WHERE id=?", ids)
-            db.execute("INSERT OR REPLACE INTO deliveries VALUES(?,?,?)", (destination, row[0], time.time()))
+            if outgoing:
+                db.execute("INSERT OR REPLACE INTO deliveries VALUES(?,?,?)", (destination, row[0], time.time()))
         if row[0] == "Проверка связи":
             self._status("Telegram подтвердил доставку тестового отчёта.")
         return True

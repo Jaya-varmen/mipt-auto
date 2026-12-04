@@ -12,12 +12,12 @@ import pytest
 
 from mipt_auto import telegram_reports as telegram
 from mipt_auto.control import RunControl, TimingPolicy
-from mipt_auto.errors import EditorMismatch
+from mipt_auto.errors import AppError, EditorMismatch, TaskUnavailable
 from mipt_auto.models import Result, Solution, SolutionLibrary, Task
 from mipt_auto.portal import Portal
 from mipt_auto.run_diagnostics import Diagnostics
 from mipt_auto.runner import run_sequence
-from mipt_auto.worker import RunOptions, RunnerWorker
+from mipt_auto.worker import RunOptions, RunnerWorker, select_single_task
 
 
 SETTINGS = telegram.TelegramSettings(True, "123456:" + "x" * 36, "98765", "Ноутбук № 2")
@@ -129,12 +129,17 @@ def test_transport_uses_single_multipart_request_and_scrubs_api_failure(diagnost
         assert db.execute("SELECT MIN(resume) FROM limits").fetchone()[0] >= time.time() + 95
 
 
-def test_login_fields_are_excluded_and_disabled_reports_do_not_queue(diagnostics):
+def test_login_is_silent_and_reporting_resumes_after_login(diagnostics):
     diagnostics.update(login=True)
+    diagnostics.incident("Ожидание входа", "На Leader ID появилась CAPTCHA.")
     diagnostics.incident("Сбой аккаунта", "Вход", RuntimeError("fill(value=secret_password)"))
     sent = []
     diagnostics.outbox.send = lambda settings, reports: sent.extend(reports)
+    assert not diagnostics.outbox.deliver()
+    diagnostics.update(login=False, phase="Открытие курса")
+    diagnostics.incident("Сбой аккаунта", "Ошибка при открытии курса")
     assert diagnostics.outbox.deliver()
+    assert [r["summary"] for r in sent] == ["Ошибка при открытии курса"]
     assert "secret_password" not in json.dumps(sent)
     diagnostics.configure(telegram.TelegramSettings())
     diagnostics.incident("Сбой", "Тест")
@@ -143,7 +148,46 @@ def test_login_fields_are_excluded_and_disabled_reports_do_not_queue(diagnostics
         assert db.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 0
 
 
-def test_interrupted_process_is_reported_once_and_live_process_is_left_alone(diagnostics, tmp_path):
+def test_missing_solution_is_local_even_when_single_task_stops_the_account(diagnostics):
+    task = Task("1.1.1", "Без решения", "https://example.test/1")
+    worker = RunnerWorker(RunOptions([]), diagnostics=diagnostics)
+    failures = []
+    with worker.account_errors(SimpleNamespace(is_connected=lambda: True), failures, {"email": "a@example.test"}):
+        select_single_task([task], task.task_id, SolutionLibrary([]), "course")
+    assert failures == ["a@example.test"]
+    diagnostics.incident("Ошибка интерфейса", "Нет решений для курса", TaskUnavailable("Нет решений для курса"))
+    assert not diagnostics.outbox.deliver()
+    diagnostics.incident("Сбой аккаунта", "Ошибка сохранения условия", AppError("Не удалось записать файл."))
+    sent = []
+    diagnostics.outbox.send = lambda _, batch: sent.extend(batch)
+    assert diagnostics.outbox.deliver()
+    assert [r["summary"] for r in sent] == ["Ошибка сохранения условия"]
+
+
+def test_pending_local_notices_from_older_versions_are_filtered_individually(diagnostics):
+    out = diagnostics.outbox
+    with out.database() as db:
+        for key, kind, context in [
+            ("wait", "Ожидание входа", {}),
+            ("authentication", "Сбой аккаунта", {"login": True}),
+            ("missing", "Сбой аккаунта", {"login": False}),
+            ("course", "Сбой аккаунта", {"login": False}),
+        ]:
+            old = {"id": key, "kind": kind, "context": context}
+            if key == "missing":
+                old["exceptions"] = [{"type": "AppError", "message": "В базе нет решения для выбранных курса, ID и названия задачи."}]
+            db.execute("INSERT INTO reports VALUES(?,?,?,0,0,?)",
+                       (key, SETTINGS.destination, kind, json.dumps(old)))
+    batches = []
+    out.send = lambda _, batch: batches.append([r["id"] for r in batch])
+    assert out.deliver() and out.deliver()
+    assert batches == [["course"]]
+    with out.database() as db:
+        assert db.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("during_login", [False, True])
+def test_interrupted_process_is_reported_only_after_login(diagnostics, tmp_path, during_login):
     # Первый экземпляр остаётся запущен. Ещё один завершается как при принудительном закрытии.
     child = """
 import os, sys
@@ -152,12 +196,14 @@ d = Diagnostics(sys.argv[1], native=True)
 d.outbox.start = lambda: None
 d.start()
 d.begin_run('execute')
-d.event('task', {'id': '1.1.3', 'title':'Эхо', 'index': 3})
-d.event('solution_code', 'print(input())')
+d.update(login=sys.argv[2] == 'True')
+if sys.argv[2] == 'False':
+    d.event('task', {'id': '1.1.3', 'title':'Эхо', 'index': 3})
+    d.event('solution_code', 'print(input())')
 os._exit(27)
 """
     env = dict(os.environ, PYTHONPATH=str(Path(__file__).parents[1] / "src"))
-    process = subprocess.run([sys.executable, "-c", child, str(tmp_path)], env=env, timeout=30)
+    process = subprocess.run([sys.executable, "-c", child, str(tmp_path), str(during_login)], env=env, timeout=30)
     assert process.returncode == 27 and diagnostics.marker.exists()
     reopened = Diagnostics(tmp_path)
     try:
@@ -166,6 +212,10 @@ os._exit(27)
         assert diagnostics.marker.exists()
         sent = []
         reopened.outbox.send = lambda _, batch: sent.extend(batch)
+        if during_login:
+            assert not reopened.outbox.deliver()
+            assert sent == []
+            return
         assert reopened.outbox.deliver()
         assert not reopened.outbox.deliver()
         report, = sent

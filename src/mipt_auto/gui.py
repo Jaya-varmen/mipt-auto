@@ -23,7 +23,7 @@ from .attestation_solutions import AttestationSolutions, solution_path, unknown_
 from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
-from .errors import AppError
+from .errors import AppError, TaskUnavailable
 from .models import LESSON_MINIMUM, MANDATORY_IDS, MANDATORY_TARGET, SolutionLibrary
 from .storage import Store, configure_logging
 from .telegram_reports import TelegramSettings
@@ -706,7 +706,7 @@ class MainWindow(QMainWindow):
             course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
             available = sum(key[0] == course_key for key in library.entries)
             if not available:
-                raise AppError("В файле нет решений для выбранного курса.")
+                raise TaskUnavailable("В файле нет решений для выбранного курса.")
             self.set_solution_status(f"✓ {source} · {available} решений", "ok")
         except AppError as exc:
             self.set_solution_status(f"✗ {source} · {exc}", "error")
@@ -734,7 +734,7 @@ class MainWindow(QMainWindow):
                 library = SolutionLibrary.from_file(self.solutions_path)
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
                 if not any(key[0] == course_key for key in library.entries):
-                    raise AppError("В выбранном JSON нет решений для этого курса.")
+                    raise TaskUnavailable("В выбранном JSON нет решений для этого курса.")
             except AppError as exc:
                 self.update_solution_label()
                 self.show_error(str(exc))
@@ -745,7 +745,7 @@ class MainWindow(QMainWindow):
                 conditions = ConditionBank.for_course(self.data_dir, course_key)
                 library = AttestationSolutions.ensure_template(self.data_dir, course_key, conditions)
                 if library.ready_count() == 0:
-                    raise AppError("В JSON аттестации нет ни одного заполненного решения. Добавьте код в поле code.")
+                    raise TaskUnavailable("В JSON аттестации нет ни одного заполненного решения. Добавьте код в поле code.")
             except AppError as exc:
                 self.update_solution_label()
                 self.show_error(str(exc))

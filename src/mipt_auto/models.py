@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import unicodedata
 
-from .errors import AppError
+from .errors import AppError, TaskUnavailable
 
 TASK_PATTERN = re.compile(r"^Задача\s+(\d+(?:\.\d+){2,})\.?\s+(.+)$", re.IGNORECASE)
 
@@ -82,7 +82,7 @@ def parse_task_title(text: str):
 def load_solution(path: Path, course_key: str, task: Task) -> Solution:
     solution = SolutionLibrary.from_file(path).find(course_key, task)
     if solution is None:
-        raise AppError("Для этого курса и ID нужно ровно одно решение.")
+        raise TaskUnavailable("Для этого курса и ID нужно ровно одно решение.")
     return solution
 
 
@@ -104,7 +104,7 @@ class SolutionLibrary:
     def find(self, course_key, task):
         solution = self.entries.get((course_key, task.task_id))
         if solution and normalize_title(solution.title) != normalize_title(task.title):
-            raise AppError("Название задачи не совпадает с библиотекой решений.")
+            raise TaskUnavailable("Название задачи не совпадает с библиотекой решений.")
         return solution
 
 

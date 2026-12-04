@@ -17,7 +17,7 @@ from uuid import uuid4
 
 
 from . import __version__
-from .errors import AppError
+from .errors import AppError, TaskUnavailable
 from .telegram_reports import TelegramOutbox
 
 
@@ -220,6 +220,8 @@ class Diagnostics:
         if not self.outbox.settings.enabled:
             return
         with self.lock:
+            if self.context.get("login") or isinstance(error, TaskUnavailable):
+                return
             report = self._report(kind, summary)
             if error is not None:
                 report["exceptions"] = exception_details(error, self.context.get("login", False))
