@@ -223,3 +223,32 @@ def test_worker_runs_two_isolated_accounts_and_keeps_gui_responsive(app, tmp_pat
         assert len(runs) == 4
         assert {run["account_id"] for run in runs} == {"a", "b"}
         assert all(run["state"] == "accepted" for run in runs)
+
+
+def test_mandatory_counter_is_live_and_separate_by_account_and_course(app, tmp_path):
+    with Store(tmp_path / "data") as store:
+        first = store.upsert_account("a@example.test")
+        store.upsert_account("b@example.test")
+    window = MainWindow(project_dir=tmp_path)
+    try:
+        assert window.accounts_table.item(0, 3).text() == "—"
+        window.handle_event("account", {"id": first, "email": "a@example.test", "index": 1, "total": 2})
+        window.handle_event("mandatory", "15/90")
+        assert window.accounts_table.item(0, 3).text() == "15/90"
+        assert window.accounts_table.item(1, 3).text() == "—"
+        window.course_buttons["8-9"].click()
+        assert window.accounts_table.item(0, 3).text() == "—"
+        window.course_buttons["10-11"].click()
+        assert window.accounts_table.item(0, 3).text() == "15/90"
+        assert not window.until_target.isChecked()
+        window.until_target.setChecked(True)
+        window.mode.setCurrentIndex(window.mode.findData("single"))
+        assert window.until_target.isHidden()
+    finally:
+        window.close()
+    reopened = MainWindow(project_dir=tmp_path)
+    try:
+        assert reopened.until_target.isChecked()
+        assert reopened.accounts_table.item(0, 3).text() == "—"
+    finally:
+        reopened.close()

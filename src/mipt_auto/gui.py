@@ -23,7 +23,7 @@ from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
 from .errors import AppError
-from .models import SolutionLibrary
+from .models import MANDATORY_IDS, MANDATORY_TARGET, SolutionLibrary
 from .storage import Store, configure_logging
 from .worker import RunOptions, RunnerWorker
 from .qt_runtime import prepare_qt_plugins
@@ -99,6 +99,8 @@ class MainWindow(QMainWindow):
         self.pending_close = False
         self.selected_ids = set()
         self.current_task = None
+        self.active_account_id = None
+        self.mandatory_counts = {}
         self.account_rows = []
         self.setWindowTitle("MIPT Auto")
         self.resize(1180, 880)
@@ -154,11 +156,12 @@ class MainWindow(QMainWindow):
             toolbar.addWidget(button)
         toolbar.addStretch()
         accounts_layout.addLayout(toolbar)
-        self.accounts_table = QTableWidget(0, 3)
-        self.accounts_table.setHorizontalHeaderLabels(["", "Email", "Пароль"])
+        self.accounts_table = QTableWidget(0, 4)
+        self.accounts_table.setHorizontalHeaderLabels(["", "Email", "Пароль", "Обязательные"])
         self.accounts_table.setColumnWidth(0, 38)
         self.accounts_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.accounts_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.accounts_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.accounts_table.verticalHeader().setVisible(False)
         self.accounts_table.setAlternatingRowColors(True)
         self.accounts_table.setMinimumHeight(145)
@@ -212,6 +215,8 @@ class MainWindow(QMainWindow):
         self.mode.addItem("Локальная демонстрация", "demo")
         self.mode.setMinimumHeight(38)
         form.addWidget(self.mode)
+        self.until_target = QCheckBox(f"До {MANDATORY_TARGET}/{len(MANDATORY_IDS)} обязательных задач")
+        form.addWidget(self.until_target)
         self.task_id_label = QLabel("ID задачи для теста")
         self.task_id_input = QLineEdit()
         self.task_id_input.setPlaceholderText("Например, 1.1.5")
@@ -369,6 +374,7 @@ class MainWindow(QMainWindow):
             saved_course = settings.get("course", "10-11")
             if saved_course in self.course_buttons:
                 self.course_buttons[saved_course].setChecked(True)
+            self.until_target.setChecked(settings.get("until_target") is True)
             self.course_changed()
             self.delay_min.setValue(float(settings.get("min_minutes", 1)))
             self.delay_max.setValue(float(settings.get("max_minutes", 4)))
@@ -376,7 +382,7 @@ class MainWindow(QMainWindow):
             pass
 
     def save_settings(self):
-        value = {"selected_ids": list(self.selected_ids), "course": self.selected_course(),
+        value = {"until_target": self.until_target.isChecked(), "selected_ids": list(self.selected_ids), "course": self.selected_course(),
                  "min_minutes": self.delay_min.value(),
                  "max_minutes": self.delay_max.value(),
                  "solution_overrides": self.solution_overrides}
@@ -400,7 +406,9 @@ class MainWindow(QMainWindow):
             check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             check.setCheckState(Qt.CheckState.Checked if row["id"] in self.selected_ids else Qt.CheckState.Unchecked)
             self.accounts_table.setItem(index, 0, check)
-            for column, value in ((1, row["email"]), (2, f"В {CredentialVault.store_label()}" if row["has_password"] else "Ручной ввод")):
+            count = self.mandatory_counts.get((self.selected_course(), row["id"]), "—")
+            for column, value in ((1, row["email"]), (2, f"В {CredentialVault.store_label()}" if row["has_password"] else "Ручной ввод"),
+                                  (3, count)):
                 item = QTableWidgetItem(value)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.accounts_table.setItem(index, column, item)
@@ -429,6 +437,7 @@ class MainWindow(QMainWindow):
         self.refresh_accounts()
         self.update_solution_label()
         mode = self.mode.currentData()
+        self.until_target.setVisible(mode == "execute")
         self.task_id_label.setVisible(mode in {"single", "attestation_collect", "module_collect"})
         self.task_id_input.setVisible(mode in {"single", "attestation_collect", "module_collect"})
         self.task_id_label.setText("Номер задачи для проверки (1–8; пусто — все)"
@@ -459,6 +468,7 @@ class MainWindow(QMainWindow):
         self.config_path = course_config_path(self.project_dir, self.selected_course(), sys.platform)
         self.solutions_path = Path(self.solution_overrides.get(self.selected_course())
                                    or bundled_solution_path(self.selected_course()))
+        self.refresh_accounts()
         self.update_solution_label()
 
     def selected_course(self):
@@ -665,7 +675,8 @@ class MainWindow(QMainWindow):
                              config_path=self.config_path, accounts_path=self.project_dir / "accounts.csv",
                              solutions_path=self.solutions_path, data_dir=self.data_dir,
                              timing=TimingPolicy(self.delay_min.value() * 60, self.delay_max.value() * 60),
-                             fast_demo=self.fast_demo.isChecked())
+                             fast_demo=self.fast_demo.isChecked(),
+                             until_target=mode == "execute" and self.until_target.isChecked())
         self.worker = RunnerWorker(options, self)
         self.worker.event.connect(self.handle_event)
         self.worker.needs_user.connect(self.request_user)
@@ -684,10 +695,23 @@ class MainWindow(QMainWindow):
     def append_log(self, message):
         self.log.appendPlainText(f"{datetime.now().strftime('%H:%M:%S')}  {message}")
 
+    def show_mandatory_count(self, value):
+        key = (self.selected_course(), self.active_account_id)
+        self.mandatory_counts[key] = value
+        for row, account in enumerate(self.account_rows):
+            if account["id"] == self.active_account_id:
+                self.accounts_table.item(row, 3).setText(value)
+                break
+
     def handle_event(self, kind, value):
         if kind == "account":
+            self.active_account_id = value["id"]
+            self.show_mandatory_count("—")
             self.account_label.setText(f"Аккаунт {value['index']} из {value['total']} · {value['email']}")
             self.status.setText("Подключение")
+        elif kind == "mandatory":
+            self.show_mandatory_count(value)
+            self.append_log(f"Обязательные задачи: {value}.")
         elif kind == "navigation":
             self.append_log(f"Переход: {value:.2f} с до начала документа.")
         elif kind == "transition_delay":

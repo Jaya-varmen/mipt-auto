@@ -116,7 +116,7 @@ class Portal:
             manual_step("Проверьте, что открыт нужный курс и модуль. Enter — прочитать список задач: ")
         self.ensure_origin()
 
-    def collect_tasks(self, expected_ids: set[str] | None = None) -> list[Task]:
+    def collect_tasks(self, expected_ids: set[str] | None = None, *, progress_ids=frozenset()) -> list[Task]:
         started = time.monotonic()
         self.ensure_origin()
         settings = self.config.collection
@@ -180,7 +180,8 @@ class Portal:
                   last?.scrollIntoView({block:'end'});
                 }""")
             missing = (expected_ids or set()) - tasks.keys()
-            if tasks and not missing and now - last_change >= settle_seconds:
+            known = {t.task_id for t in tasks.values() if t.status != "unknown"}
+            if tasks and not missing and progress_ids <= known and now - last_change >= settle_seconds:
                 break
             if now >= deadline:
                 if missing:

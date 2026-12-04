@@ -18,7 +18,7 @@ from .control import Cancelled, RunControl, TimingPolicy
 from .demo import demo_config, demo_server
 from .errors import AppError
 from .login import authenticated_page, prepare_login, wait_for_automatic_login
-from .models import Result, Solution, SolutionLibrary
+from .models import MANDATORY_IDS, MANDATORY_TARGET, MandatoryProgress, Result, Solution, SolutionLibrary
 from .module_conditions import ModuleConditionBank, ModuleConditionCollector
 from .portal import Portal
 from .runner import run_sequence
@@ -49,6 +49,7 @@ class RunOptions:
     timing: TimingPolicy = field(default_factory=TimingPolicy)
     fast_demo: bool = False
     headless: bool = False
+    until_target: bool = False
 
 
 class RunnerWorker(QThread):
@@ -120,6 +121,11 @@ class RunnerWorker(QThread):
 
     def course_unavailable(self, _message):
         raise AppError("Не удалось автоматически открыть модуль выбранного курса.")
+
+    def refresh_mandatory_progress(self, portal):
+        self.report_event("phase", "Уточняю число выполненных задач перед достижением цели")
+        portal.navigate(self.course_unavailable)
+        return MandatoryProgress.from_tasks(portal.collect_tasks(progress_ids=MANDATORY_IDS))
 
     def login_account(self, context, page, account, vault):
         """После кнопки продолжения повторяем автоматические шаги в том же контексте."""
@@ -197,7 +203,7 @@ class RunnerWorker(QThread):
                     account_failures = []
                     for index, account in enumerate(opts.accounts):
                         self.control.check()
-                        self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"]})
+                        self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"], "id": account["id"]})
                         with self.account_errors(browser, account_failures, account), account_session(browser, config) as (context, page):
                             if not demo_url:
                                 page = self.login_account(
@@ -208,6 +214,27 @@ class RunnerWorker(QThread):
                                 transition_pause_range=(0.0, 2.0)
                                 if opts.mode in {"attestation_collect", "module_collect"} else None,
                             )
+                            until_target = opts.until_target and opts.mode == "execute"
+                            required_ids = None
+                            if opts.mode == "single":
+                                required_ids = {opts.task_id}
+                            elif opts.mode == "execute" and not until_target:
+                                required_ids = {key for course, key in library.entries if course == config.course_key}
+                            module_tasks = []
+                            progress = None
+                            try:
+                                portal.navigate(self.course_unavailable)
+                                module_tasks = portal.collect_tasks(expected_ids=required_ids,
+                                                                    progress_ids=MANDATORY_IDS if not demo_url else set())
+                            except Cancelled:
+                                raise
+                            except (AppError, PlaywrightError):
+                                if opts.mode not in {"attestation_collect", "attestation_run"}:
+                                    raise
+                                self.report_event("log", "Не удалось прочитать прогресс модуля перед аттестацией.")
+                            if not demo_url and module_tasks:
+                                progress = MandatoryProgress.from_tasks(module_tasks)
+                                self.report_event("mandatory", progress.label)
                             if opts.mode == "attestation_run":
                                 collector = AttestationCollector(
                                     portal, opts.data_dir / "attestation-diagnostic.json")
@@ -234,10 +261,9 @@ class RunnerWorker(QThread):
                                         portal, opts.data_dir / "attestation-diagnostic.json")
                                     tasks = collector.collect_tasks()
                                 else:
-                                    portal.navigate(self.course_unavailable)
                                     collector = ModuleConditionCollector(
                                         portal, opts.data_dir / "module-diagnostic.json")
-                                    tasks = portal.collect_tasks()
+                                    tasks = module_tasks
                                 if opts.task_id:
                                     tasks = [task for task in tasks if task.task_id == opts.task_id]
                                     if not tasks:
@@ -284,13 +310,7 @@ class RunnerWorker(QThread):
                                                     "Остальные аккаунты не нужны.")
                                     break
                                 continue
-                            portal.navigate(self.course_unavailable)
-                            self.control.check()
-                            required_ids = ({task_id for course_key, task_id in library.entries
-                                             if course_key == config.course_key}
-                                            if opts.mode == "execute" else
-                                            {opts.task_id} if opts.mode == "single" else None)
-                            tasks = portal.collect_tasks(expected_ids=required_ids)
+                            tasks = module_tasks
                             self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": t.status} for t in tasks])
                             if opts.mode == "single":
                                 tasks = select_single_task(tasks, opts.task_id, library, config.course_key)
@@ -302,8 +322,17 @@ class RunnerWorker(QThread):
                                 result = run_sequence(
                                     portal, tasks, library, store, self.control, timing, self.report_event,
                                     on_error=lambda task, problem: self.skip_failed_task(task, problem, page),
-                                    continue_on_rejected=True,
+                                    continue_on_rejected=True, progress=progress, until_target=until_target,
+                                    refresh_progress=lambda: self.refresh_mandatory_progress(portal),
                                 )
+                                if until_target:
+                                    if len(progress.accepted) >= MANDATORY_TARGET:
+                                        outcome = "Цель достигнута."
+                                    elif progress.unknown:
+                                        outcome = f"Цель не подтверждена. Задач с неясным статусом: {len(progress.unknown)}."
+                                    else:
+                                        outcome = "Цель не достигнута. Доступные решения закончились."
+                                    self.report_event("log", f"{account['email']} · {progress.label}. {outcome}")
                                 total_accepted += result.accepted
                                 total_completed += result.completed
                                 total_missing += result.missing

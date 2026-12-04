@@ -27,6 +27,27 @@ class Task:
     status: str = "unknown"
 
 
+MANDATORY_IDS = frozenset(f"1.{topic}.{number}" for topic in range(1, 7) for number in range(1, 16))
+MANDATORY_TARGET = 73
+
+
+@dataclass
+class MandatoryProgress:
+    accepted: set[str]
+    unknown: set[str]
+
+    @classmethod
+    def from_tasks(cls, tasks):
+        accepted = {t.task_id for t in tasks if t.status == "completed"} & MANDATORY_IDS
+        pending = {t.task_id for t in tasks if t.status in {"incomplete", "not_started"}}
+        return cls(accepted, set(MANDATORY_IDS.difference(accepted, pending)))
+
+    @property
+    def label(self):
+        prefix = "≥" if self.unknown else ""
+        return f"{prefix}{len(self.accepted)}/{len(MANDATORY_IDS)}"
+
+
 @dataclass(frozen=True)
 class Solution:
     course_key: str
