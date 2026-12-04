@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -e '.[dev]'
-      - run: python -m pytest -q tests/test_telegram_reports.py
+      - run: python -m pytest -q tests/test_telegram_reports.py tests/test_gui.py -k telegram
       - run: npm install --prefix .test-browser --ignore-scripts --no-audit --no-fund monaco-editor@0.55.1
       - run: python -m pytest -q tests/test_monaco_task.py tests/test_browser.py -k 'windows_editor or course_completion'
         env:

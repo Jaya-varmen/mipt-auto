@@ -36,6 +36,10 @@ class TelegramSettings:
     device: str = ""
 
     def validate(self):
+        if not isinstance(self.enabled, bool) or any(
+            not isinstance(value, str) for value in (self.token, self.chat_id, self.device)
+        ):
+            raise AppError("Не удалось прочитать настройки Telegram.")
         if self.enabled and not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", self.token):
             raise AppError("Проверьте токен бота из BotFather.")
         if self.enabled and not re.fullmatch(r"-?[1-9]\d*", self.chat_id):

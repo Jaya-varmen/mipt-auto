@@ -297,7 +297,7 @@ def test_telegram_setup_survives_reopen_and_delivers_in_background(app, tmp_path
     window = MainWindow(project_dir=tmp_path, diagnostics=diagnostics)
     def fill_dialog():
         dialog = app.activeModalWidget()
-        dialog.findChild(QCheckBox).setChecked(True)
+        assert dialog.findChild(QCheckBox) is None
         token, chat, device = dialog.findChildren(QLineEdit)
         assert token.echoMode() == QLineEdit.EchoMode.Password
         token.setText("123456:" + "z" * 36)
@@ -316,3 +316,50 @@ def test_telegram_setup_survives_reopen_and_delivers_in_background(app, tmp_path
     finally:
         window.close()
         diagnostics.close()
+
+
+@pytest.mark.parametrize("saved, expected_prompts", [
+    (None, 2),
+    ({"enabled": True, "token": "123456:" + "z" * 36, "chat_id": "777", "device": "Офис"}, 0),
+    ({"enabled": False, "token": "123456:" + "z" * 36, "chat_id": "777", "device": "Офис"}, 2),
+    ({"enabled": True, "token": "123456:" + "z" * 36, "chat_id": "777", "device": None}, 2),
+])
+def test_telegram_prompt_on_start_and_after_deferral(app, tmp_path, monkeypatch, saved, expected_prompts):
+    import json
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox
+    from mipt_auto.gui import ReportNotices, run_gui
+    from mipt_auto.run_diagnostics import Diagnostics
+
+    profile = tmp_path / "device"
+    profile.mkdir()
+    settings_file = profile / "telegram.json"
+    if saved is not None:
+        settings_file.write_text(json.dumps(saved), encoding="utf-8")
+    prompts = []
+
+    def defer(dialog):
+        button = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel)
+        prompts.append(button.text())
+        button.click()
+        return dialog.result()
+
+    def process_startup(application):
+        application.processEvents()
+        window = next(w for w in application.topLevelWidgets() if isinstance(w, MainWindow) and w.isVisible())
+        assert window.telegram_button.isEnabled()
+        window.close()
+        return 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("mipt_auto.gui.configure_logging", lambda _: None)
+    monkeypatch.setattr(QDialog, "exec", defer)
+    monkeypatch.setattr(QApplication, "exec", process_startup)
+    for _ in range(2):
+        diagnostics = Diagnostics(profile)
+        try:
+            assert run_gui(diagnostics, ReportNotices()) == 0
+        finally:
+            diagnostics.close()
+    assert prompts == ["Настроить потом"] * expected_prompts
+    assert not (profile / "reports.sqlite3").exists()
+    assert (json.loads(settings_file.read_text(encoding="utf-8")) if settings_file.exists() else None) == saved

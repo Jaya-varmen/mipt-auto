@@ -405,41 +405,36 @@ class MainWindow(QMainWindow):
             return
         current = self.diagnostics.outbox.settings
         dialog = QDialog(self)
-        dialog.setWindowTitle("Отчёты в Telegram")
+        dialog.setWindowTitle("Автоматические отчёты об ошибках в Telegram")
         dialog.setStyleSheet("QDialog { background: #F3F5FA; }")
         form = QFormLayout(dialog)
-        enabled = QCheckBox("Автоматически отправлять отчёты об ошибках")
-        enabled.setChecked(current.enabled)
         token = QLineEdit(current.token)
         token.setEchoMode(QLineEdit.EchoMode.Password)
         chat = QLineEdit(current.chat_id)
         device = QLineEdit(current.device)
         device.setPlaceholderText("Например, рабочий ноутбук № 2")
         device.setMaxLength(80)
-        form.addRow(enabled)
         form.addRow("Токен из BotFather", token)
         form.addRow("ID чата", chat)
         form.addRow("Имя компьютера", device)
-        info = QLabel("Отправьте боту /start. После сохранения в этот чат придёт тестовый отчёт. "
-                      "При сбое будут отправлены этапы работы, диагностика и код текущей задачи.")
+        info = QLabel(self.diagnostics.outbox.last_notice)
         info.setWordWrap(True)
         form.addRow(info)
-        if self.diagnostics.outbox.last_notice:
-            delivery = QLabel(self.diagnostics.outbox.last_notice)
-            delivery.setWordWrap(True)
-            form.addRow(delivery)
+        info.setVisible(bool(info.text()))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена" if current.enabled else "Настроить потом")
         form.addRow(buttons)
         def save():
-            settings = TelegramSettings(enabled.isChecked(), token.text().strip(), chat.text().strip(), device.text().strip())
+            settings = TelegramSettings(enabled=True, token=token.text().strip(),
+                                        chat_id=chat.text().strip(), device=device.text().strip())
             try:
                 self.diagnostics.configure(settings)
             except (AppError, OSError, sqlite3.Error) as exc:
                 info.setText(str(exc) if isinstance(exc, AppError) else "Не удалось записать настройки на диск.")
+                info.show()
                 return
-            self.append_log("Настройки Telegram сохранены." if settings.enabled else "Отправка отчётов выключена.")
+            self.append_log("Настройки Telegram сохранены.")
             dialog.accept()
         buttons.accepted.connect(save)
         buttons.rejected.connect(dialog.reject)
@@ -999,6 +994,8 @@ def run_gui(diagnostics, notices):
     window = MainWindow(diagnostics=diagnostics)
     notices.message.connect(window.append_log)
     window.show()
+    if not diagnostics.outbox.settings.enabled:
+        QTimer.singleShot(0, window.configure_telegram)
     return app.exec()
 
 
