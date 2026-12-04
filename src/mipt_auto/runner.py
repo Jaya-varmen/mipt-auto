@@ -16,39 +16,57 @@ class QueueResult:
     stopped: str = ""
 
 
+def _tasks_until_target(tasks, progress, refresh_progress, notify):
+    remaining = {task.task_id: task for task in tasks}
+    refreshed = False
+    while not progress.target_met:
+        # Не отправляем повторно задачу, которая уже могла быть принята.
+        possible = progress.accepted | progress.unknown
+        # Рядом с порогом сначала уточняем неизвестный статус. Если уточнить
+        # его не удалось, минимум урока добираем другими заведомо нерешёнными задачами.
+        near_target = len(possible) >= MANDATORY_TARGET
+        lesson_basis = possible if near_target and refresh_progress and not refreshed else progress.accepted
+        short_lessons = progress.short_lessons(lesson_basis)
+        pending = [task for key, task in remaining.items() if key not in possible]
+        task = next((t for t in pending if t.task_id.rsplit(".", 1)[0] in short_lessons), None)
+        if task is None and pending and not near_target:
+            task = pending[0]
+        if task is not None:
+            del remaining[task.task_id]
+            refreshed = False
+            yield task
+            continue
+        if refreshed or not progress.unknown or refresh_progress is None:
+            return
+        fresh = refresh_progress()
+        refreshed = True
+        accepted = progress.accepted | fresh.accepted
+        unknown = fresh.unknown - accepted
+        if accepted != progress.accepted or unknown != progress.unknown:
+            progress.accepted, progress.unknown = accepted, unknown
+            notify("mandatory", progress.label)
+
+
 def run_sequence(portal, tasks, library, store, control: RunControl,
                  timing: TimingPolicy, notify=lambda *_: None, on_error=None,
                  continue_on_rejected: bool = False, *, progress: MandatoryProgress | None = None,
                  until_target: bool = False, refresh_progress=None) -> QueueResult:
-    """Порядок соответствует курсу. Повторных отправок после неопределённого итога нет."""
+    """Обычная очередь идёт по курсу, целевая сначала добирает минимум в каждом уроке."""
     result = QueueResult()
     if until_target:
         if progress is None:
             raise ValueError("Для цели нужен актуальный прогресс аккаунта")
-        tasks = [task for task in tasks if task.task_id in MANDATORY_IDS]
+        mandatory = [task for task in tasks if task.task_id in MANDATORY_IDS]
+        total = len(mandatory)
+        result.completed = sum(task.task_id in progress.accepted for task in mandatory)
+        tasks = _tasks_until_target(mandatory, progress, refresh_progress, notify)
+    else:
+        total = len(tasks)
     previous_accepted = False
     for index, task in enumerate(tasks):
         control.check()
-        if until_target:
-            if len(progress.accepted) >= MANDATORY_TARGET:
-                break
-            if len(progress.accepted) + len(progress.unknown) >= MANDATORY_TARGET:
-                if refresh_progress is not None:
-                    fresh = refresh_progress()
-                    progress.accepted.update(fresh.accepted)
-                    progress.unknown = fresh.unknown - progress.accepted
-                    notify("mandatory", progress.label)
-                    previous_accepted = False
-                if len(progress.accepted) + len(progress.unknown) >= MANDATORY_TARGET:
-                    break
-        notify("task", {"index": index + 1, "total": len(tasks), "id": task.task_id, "title": task.title})
-        if until_target and task.task_id in progress.unknown:
-            notify("task_state", "Статус задачи не подтверждён — пропуск")
-            previous_accepted = False
-            continue
-        completed = (task.task_id in progress.accepted if until_target else
-                     task.status == "completed" or store.was_accepted(portal.config.course_key, task.task_id))
-        if completed:
+        notify("task", {"index": index + 1, "total": total, "id": task.task_id, "title": task.title})
+        if not until_target and (task.status == "completed" or store.was_accepted(portal.config.course_key, task.task_id)):
             result.completed += 1
             notify("task_state", "Уже выполнена — пропуск")
             previous_accepted = False

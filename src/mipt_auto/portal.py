@@ -260,7 +260,7 @@ class Portal:
             if (!field || !root.contains(field)) return null;
             const data = new DataTransfer();
             if (action === 'paste') data.setData('text/plain', code);
-            const event = new ClipboardEvent(action, {clipboardData:data, bubbles:true, cancelable:true});
+            const event = new ClipboardEvent(action, {clipboardData:data, bubbles:false, cancelable:true});
             field.dispatchEvent(event);
             if (action === 'paste') return event.defaultPrevented;
             return data.types.includes('text/plain') ? data.getData('text/plain') : null;
@@ -398,9 +398,8 @@ class Portal:
         if kind == "monaco":
             editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
             self.notify("phase", "Вставляю решение целиком в Monaco")
-            if self.monaco_selection(editor, "paste", code):
-                return
-            self.fill_monaco_lines(editor, code)
+            self.clear_monaco(editor)
+            self.page.keyboard.insert_text(code.replace("\r\n", "\n"))
         else:
             editor = one_visible(self.execution_locator("editor"), "редактор")
             actual = editor.evaluate("e => ({tag:e.tagName.toLowerCase(), editable:e.isContentEditable})")
@@ -612,10 +611,11 @@ class Portal:
                 if attempt > 1 and self.attempt_state(timeout_seconds=8) != "active":
                     raise EditorMismatch("Попытка завершилась до повторного ввода. Код не отправлен.")
                 try:
-                    if attempt == 3 and self.config.execution["editor_kind"] == "monaco":
-                        self.notify("phase", "Ввожу решение построчно после двух неудачных вставок")
+                    if attempt > 1 and self.config.execution["editor_kind"] == "monaco":
                         editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
-                        self.fill_monaco_lines(editor, solution.code)
+                        if attempt == 3 or not self.monaco_selection(editor, "paste", solution.code):
+                            self.notify("phase", "Восстанавливаю решение построчно")
+                            self.fill_monaco_lines(editor, solution.code)
                     else:
                         self.fill_editor(solution.code)
                     self.verify_editor_content(solution.code)

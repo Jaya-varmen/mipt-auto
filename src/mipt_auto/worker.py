@@ -18,7 +18,7 @@ from .control import Cancelled, RunControl, TimingPolicy
 from .demo import demo_config, demo_server
 from .errors import AppError
 from .login import authenticated_page, prepare_login, wait_for_automatic_login
-from .models import MANDATORY_IDS, MANDATORY_TARGET, MandatoryProgress, Result, Solution, SolutionLibrary
+from .models import LESSON_MINIMUM, MANDATORY_IDS, MandatoryProgress, Result, Solution, SolutionLibrary
 from .module_conditions import ModuleConditionBank, ModuleConditionCollector
 from .portal import Portal
 from .runner import run_sequence
@@ -326,12 +326,17 @@ class RunnerWorker(QThread):
                                     refresh_progress=lambda: self.refresh_mandatory_progress(portal),
                                 )
                                 if until_target:
-                                    if len(progress.accepted) >= MANDATORY_TARGET:
+                                    if progress.target_met:
                                         outcome = "Цель достигнута."
                                     elif progress.unknown:
                                         outcome = f"Цель не подтверждена. Задач с неясным статусом: {len(progress.unknown)}."
                                     else:
                                         outcome = "Цель не достигнута. Доступные решения закончились."
+                                    short = progress.short_lessons(progress.accepted)
+                                    if short:
+                                        details = ", ".join(f"{lesson} ({count}/{LESSON_MINIMUM})"
+                                                            for lesson, count in short.items())
+                                        outcome += f" Ниже минимума в уроках: {details}."
                                     self.report_event("log", f"{account['email']} · {progress.label}. {outcome}")
                                 total_accepted += result.accepted
                                 total_completed += result.completed

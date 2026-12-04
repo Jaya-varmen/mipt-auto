@@ -22,14 +22,33 @@ def browser_engine(config: Config, *, headless: bool = False):
 def account_session(browser, config: Config):
     context = browser.new_context(locale="ru-RU", viewport={"width": 1360, "height": 960},
                                   accept_downloads=False)
+    permissions = None
     try:
         context.set_default_timeout(config.timeout_ms)
         context.set_default_navigation_timeout(config.navigation_timeout_ms)
         page = context.new_page()
+        # Chrome сбрасывает переопределение разрешения при отсоединении CDP.
+        # Браузерная сессия живёт до конца аккаунта, включая смену вкладки при входе.
+        target_session = context.new_cdp_session(page)
+        try:
+            context_id = target_session.send("Target.getTargetInfo")["targetInfo"]["browserContextId"]
+        finally:
+            target_session.detach()
+        permissions = browser.new_browser_cdp_session()
+        permissions.send("Browser.setPermission", {
+            "permission": {"name": "clipboard-read"},
+            "setting": "denied",
+            "origin": config.portal_origin,
+            "browserContextId": context_id,
+        })
         page.goto(config.base_url, wait_until="commit")
         yield context, page
     finally:
-        context.close()
+        try:
+            if permissions is not None:
+                permissions.detach()
+        finally:
+            context.close()
 
 
 @contextmanager

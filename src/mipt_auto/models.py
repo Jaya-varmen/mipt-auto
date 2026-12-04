@@ -27,7 +27,12 @@ class Task:
     status: str = "unknown"
 
 
-MANDATORY_IDS = frozenset(f"1.{topic}.{number}" for topic in range(1, 7) for number in range(1, 16))
+MANDATORY_LESSONS = {
+    f"1.{topic}": frozenset(f"1.{topic}.{number}" for number in range(1, 16))
+    for topic in range(1, 7)
+}
+MANDATORY_IDS = frozenset().union(*MANDATORY_LESSONS.values())
+LESSON_MINIMUM = 3
 MANDATORY_TARGET = 73
 
 
@@ -41,6 +46,15 @@ class MandatoryProgress:
         accepted = {t.task_id for t in tasks if t.status == "completed"} & MANDATORY_IDS
         pending = {t.task_id for t in tasks if t.status in {"incomplete", "not_started"}}
         return cls(accepted, set(MANDATORY_IDS.difference(accepted, pending)))
+
+    @staticmethod
+    def short_lessons(done):
+        counts = {lesson: len(done & ids) for lesson, ids in MANDATORY_LESSONS.items()}
+        return {lesson: count for lesson, count in counts.items() if count < LESSON_MINIMUM}
+
+    @property
+    def target_met(self):
+        return len(self.accepted) >= MANDATORY_TARGET and not self.short_lessons(self.accepted)
 
     @property
     def label(self):

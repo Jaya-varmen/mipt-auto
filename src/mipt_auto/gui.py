@@ -7,12 +7,12 @@ import subprocess
 import sys
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QLabel, QLayout, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem,
+    QPushButton, QScrollArea, QSplitter, QStyle, QStyleOptionButton, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -23,7 +23,7 @@ from .module_conditions import ModuleConditionBank, module_bank_path
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
 from .errors import AppError
-from .models import MANDATORY_IDS, MANDATORY_TARGET, SolutionLibrary
+from .models import LESSON_MINIMUM, MANDATORY_IDS, MANDATORY_TARGET, SolutionLibrary
 from .storage import Store, configure_logging
 from .worker import RunOptions, RunnerWorker
 from .qt_runtime import prepare_qt_plugins
@@ -58,7 +58,39 @@ QTableWidget::item { padding: 5px; }
 QProgressBar { border: 0; border-radius: 5px; background: #E9ECF4; height: 9px; text-align: center; }
 QProgressBar::chunk { border-radius: 5px; background: #7266E3; }
 QCheckBox { spacing: 7px; }
+QCheckBox#mandatoryTarget { background: #DFEAFF; color: #173F80; border: 2px solid transparent;
+  border-radius: 7px; padding: 5px 10px; spacing: 9px; font-weight: 600; }
+QCheckBox#mandatoryTarget:checked { background: #2154AE; color: white; }
+QCheckBox#mandatoryTarget:focus { border-color: #568EFF; }
+QCheckBox#mandatoryTarget:disabled { background: #E5EAF3; color: #64728C; }
+QCheckBox#mandatoryTarget::indicator { width: 34px; height: 18px; background: transparent; border: 0; }
 """
+
+
+class MandatoryTargetSwitch(QCheckBox):
+    def __init__(self, text):
+        super().__init__(text)
+        self.setObjectName("mandatoryTarget")
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        track = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        enabled = self.isEnabled()
+        checked = self.isChecked()
+        painter.setBrush(QColor("#ABC9FF" if checked and enabled else "#667E9F"))
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        diameter = track.height() - 4
+        x = track.x() + (track.width() - diameter - 2 if checked else 2)
+        painter.setBrush(QColor("#143977" if checked and enabled else "#FFFFFF"))
+        painter.drawEllipse(x, track.y() + 2, diameter, diameter)
 
 
 class UpdateWorker(QThread):
@@ -215,7 +247,9 @@ class MainWindow(QMainWindow):
         self.mode.addItem("Локальная демонстрация", "demo")
         self.mode.setMinimumHeight(38)
         form.addWidget(self.mode)
-        self.until_target = QCheckBox(f"До {MANDATORY_TARGET}/{len(MANDATORY_IDS)} обязательных задач")
+        self.until_target = MandatoryTargetSwitch(
+            f"До {MANDATORY_TARGET}/{len(MANDATORY_IDS)} · минимум {LESSON_MINIMUM} в каждом уроке"
+        )
         form.addWidget(self.until_target)
         self.task_id_label = QLabel("ID задачи для теста")
         self.task_id_input = QLineEdit()

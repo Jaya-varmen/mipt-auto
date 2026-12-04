@@ -199,7 +199,7 @@ def test_editor_removes_automatic_indent_and_preserves_elif_alignment(page, conf
             "    print(2)\n"
             "else:\n"
             "    print(4)\n")
-    Portal(page, config).fill_editor(code)
+    Portal(page, config).fill_monaco_lines(page.locator(".monaco-editor"), code)
     assert page.locator('textarea.inputarea').input_value() == code
     assert page.evaluate('window.autoIndents') > 0
 

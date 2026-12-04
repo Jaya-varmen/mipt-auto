@@ -8,7 +8,9 @@ from mipt_auto.runner import run_sequence
 
 
 def module(done):
-    tasks = [Task(f"1.{topic}.{number}", "Задача", "", "completed" if (topic-1)*15+number <= done else "incomplete")
+    ids = [(topic, number) for topic in range(1, 7) for number in range(1, 16)]
+    accepted = set(sorted(ids, key=lambda pair: pair[1] > 3)[:done])
+    tasks = [Task(f"1.{topic}.{number}", "Задача", "", "completed" if (topic, number) in accepted else "incomplete")
              for topic in range(1, 7) for number in range(1, 16)]
     return [Task("1.1.16", "Дополнительная", "", "incomplete"), *tasks,
             Task("1.6.20", "Дополнительная", "", "completed"), Task("1", "ПА", "", "completed")]
@@ -39,14 +41,14 @@ def test_per_account_target_counts_whole_module_before_any_work(done):
 
 
 def test_failed_task_and_optional_task_do_not_advance_target():
-    assert queue(module(72), iter([Result.REJECTED, Result.ACCEPTED])) == ("73/90", ["1.5.13", "1.5.14"])
+    assert queue(module(72), iter([Result.REJECTED, Result.ACCEPTED])) == ("73/90", ["1.5.10", "1.5.11"])
 
 
 def test_uncertain_last_submission_is_reconciled_without_repeat():
     assert queue(module(72), iter([Result.TIMEOUT]),
-                 refresh=lambda: MandatoryProgress.from_tasks(module(73))) == ("73/90", ["1.5.13"])
+                 refresh=lambda: MandatoryProgress.from_tasks(module(73))) == ("73/90", ["1.5.10"])
     assert queue(module(72), iter([Result.TIMEOUT, Result.ACCEPTED]),
-                 refresh=lambda: MandatoryProgress.from_tasks(module(72))) == ("73/90", ["1.5.13", "1.5.14"])
+                 refresh=lambda: MandatoryProgress.from_tasks(module(72))) == ("73/90", ["1.5.10", "1.5.11"])
 
 
 def test_unresolved_status_keeps_lower_bound_and_skips_account_at_limit():
@@ -60,6 +62,44 @@ def test_full_queue_still_runs_optional_tasks_and_exceeds_73():
     assert label == "90/90" and calls == ["1.1.16", "1.6.15"]
 
 
+@pytest.mark.parametrize("done", [72, 73, 75])
+def test_three_per_lesson_can_require_more_than_73(done):
+    tasks = module(0)
+    regular = tasks[1:-2]
+    for i, task in enumerate(regular):
+        regular[i] = Task(task.task_id, task.title, "", "completed" if i < done else "incomplete")
+    label, calls = queue(regular, iter([Result.ACCEPTED] * 3))
+    assert calls == ["1.6.1", "1.6.2", "1.6.3"]
+    assert label == f"{done + 3}/90"
+
+
+def test_rejection_in_short_lesson_selects_another_mandatory_task():
+    tasks = [Task(t.task_id, t.title, t.url, "incomplete" if t.task_id.startswith("1.6.") else "completed")
+             for t in module(90)]
+    label, calls = queue(tasks, iter([Result.REJECTED] + [Result.ACCEPTED] * 3))
+    assert label == "78/90"
+    assert calls == ["1.6.1", "1.6.2", "1.6.3", "1.6.4"]
+
+
+def test_unknown_elsewhere_does_not_block_known_lesson_deficit():
+    tasks = [Task(t.task_id, t.title, t.url, "unknown" if t.task_id == "1.1.1" else
+                  "incomplete" if t.task_id in {"1.6." + str(i) for i in range(3, 16)} else "completed")
+             for t in module(90)]
+    label, calls = queue(tasks, iter([Result.ACCEPTED]))
+    assert calls == ["1.6.3"]
+    assert label == "≥77/90"
+
+
+def test_unconfirmed_third_task_is_not_repeated_or_counted_as_lesson_minimum():
+    tasks = [Task(t.task_id, t.title, t.url, "incomplete" if t.task_id.startswith("1.6.") else "completed")
+             for t in module(90)]
+    def refresh():
+        return MandatoryProgress({"1.6.1", "1.6.2"} | {t.task_id for t in tasks[1:76]}, {"1.6.3"})
+    label, calls = queue(tasks, iter([Result.ACCEPTED, Result.ACCEPTED, Result.TIMEOUT, Result.ACCEPTED]), refresh=refresh)
+    assert calls == ["1.6.1", "1.6.2", "1.6.3", "1.6.4"]
+    assert label == "≥78/90"
+
+
 def test_worker_reads_each_child_before_applying_target(monkeypatch, tmp_path):
     import json
     from contextlib import nullcontext
@@ -70,7 +110,7 @@ def test_worker_reads_each_child_before_applying_target(monkeypatch, tmp_path):
     profiles = {"first": module(80), "second": module(72)}
     config = Path(__file__).parents[1] / "config/edu-observed.json"
     library = tmp_path / "custom.json"
-    library.write_text(json.dumps([{"course_key": "python-10-11", "task_id": "1.5.13", "title": "Задача",
+    library.write_text(json.dumps([{"course_key": "python-10-11", "task_id": "1.5.10", "title": "Задача",
                                     "code": "print(1)"}]), encoding="utf-8")
     opened = []
     options = worker.RunOptions(accounts=accounts, mode="execute", config_path=config,
@@ -93,4 +133,4 @@ def test_worker_reads_each_child_before_applying_target(monkeypatch, tmp_path):
     job.run()
     assert finished == [True]
     assert counts == ["80/90", "72/90", "73/90"]
-    assert opened == [("second", "1.5.13")]
+    assert opened == [("second", "1.5.10")]
