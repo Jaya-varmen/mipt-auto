@@ -4,9 +4,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sqlite3
 import sys
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
@@ -25,6 +26,7 @@ from .course_profiles import COURSES, bundled_solution_path, course_config_path
 from .errors import AppError
 from .models import LESSON_MINIMUM, MANDATORY_IDS, MANDATORY_TARGET, SolutionLibrary
 from .storage import Store, configure_logging
+from .telegram_reports import TelegramSettings
 from .worker import RunOptions, RunnerWorker
 from .qt_runtime import prepare_qt_plugins
 from . import __version__
@@ -110,9 +112,14 @@ class UpdateWorker(QThread):
             self.completed.emit(None, str(exc))
 
 
+class ReportNotices(QObject):
+    message = Signal(str)
+
+
 class MainWindow(QMainWindow):
-    def __init__(self, project_dir=None, data_dir=None, vault=None):
+    def __init__(self, project_dir=None, data_dir=None, vault=None, diagnostics=None):
         super().__init__()
+        self.diagnostics = diagnostics
         self.project_dir = Path(project_dir or Path.cwd())
         self.data_dir = Path(data_dir or self.project_dir / "data")
         self.config_path = course_config_path(self.project_dir, "10-11", sys.platform)
@@ -140,12 +147,16 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1000, 760)
         self._build()
         if self.csv_error:
+            if self.diagnostics:
+                self.diagnostics.incident("Ошибка accounts.csv", self.csv_error)
             self.append_log(f"Ошибка accounts.csv: {self.csv_error}")
         update_error = self.data_dir / "update-error.log"
         try:
             message = update_error.read_text(encoding="utf-8").strip()
             update_error.unlink()
             if message:
+                if self.diagnostics:
+                    self.diagnostics.incident("Сбой установки обновления", message)
                 self.append_log(f"Обновление: {message}")
         except OSError:
             pass
@@ -356,6 +367,10 @@ class MainWindow(QMainWindow):
         self.start_button = QPushButton("Запустить")
         self.start_button.setObjectName("primary")
         actions.addWidget(self.continue_button)
+        self.telegram_button = QPushButton("Telegram…")
+        self.telegram_button.setToolTip("Настроить автоматические отчёты об ошибках")
+        self.telegram_button.clicked.connect(self.configure_telegram)
+        actions.addWidget(self.telegram_button)
         actions.addStretch()
         actions.addWidget(self.stop_button)
         actions.addWidget(self.start_button)
@@ -385,6 +400,51 @@ class MainWindow(QMainWindow):
         self.continue_button.clicked.connect(self.continue_run)
         self.update_button.clicked.connect(self.check_or_install_update)
 
+    def configure_telegram(self):
+        if self.diagnostics is None:
+            return
+        current = self.diagnostics.outbox.settings
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Отчёты в Telegram")
+        dialog.setStyleSheet("QDialog { background: #F3F5FA; }")
+        form = QFormLayout(dialog)
+        enabled = QCheckBox("Автоматически отправлять отчёты об ошибках")
+        enabled.setChecked(current.enabled)
+        token = QLineEdit(current.token)
+        token.setEchoMode(QLineEdit.EchoMode.Password)
+        chat = QLineEdit(current.chat_id)
+        device = QLineEdit(current.device)
+        device.setPlaceholderText("Например, рабочий ноутбук № 2")
+        device.setMaxLength(80)
+        form.addRow(enabled)
+        form.addRow("Токен из BotFather", token)
+        form.addRow("ID чата", chat)
+        form.addRow("Имя компьютера", device)
+        info = QLabel("Отправьте боту /start. После сохранения в этот чат придёт тестовый отчёт. "
+                      "При сбое будут отправлены этапы работы, диагностика и код текущей задачи.")
+        info.setWordWrap(True)
+        form.addRow(info)
+        if self.diagnostics.outbox.last_notice:
+            delivery = QLabel(self.diagnostics.outbox.last_notice)
+            delivery.setWordWrap(True)
+            form.addRow(delivery)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        form.addRow(buttons)
+        def save():
+            settings = TelegramSettings(enabled.isChecked(), token.text().strip(), chat.text().strip(), device.text().strip())
+            try:
+                self.diagnostics.configure(settings)
+            except (AppError, OSError, sqlite3.Error) as exc:
+                info.setText(str(exc) if isinstance(exc, AppError) else "Не удалось записать настройки на диск.")
+                return
+            self.append_log("Настройки Telegram сохранены." if settings.enabled else "Отправка отчётов выключена.")
+            dialog.accept()
+        buttons.accepted.connect(save)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec()
+
     def credential_vault(self):
         if self.vault is None:
             self.vault = CredentialVault(self.project_dir / "accounts.csv")
@@ -401,6 +461,8 @@ class MainWindow(QMainWindow):
             self.store.upsert_account(record.email, bool(record.password))
 
     def show_error(self, text):
+        if self.diagnostics:
+            self.diagnostics.incident("Ошибка интерфейса", text, sys.exc_info()[1])
         dialog = QMessageBox(QMessageBox.Icon.Warning, "MIPT Auto", text,
                              QMessageBox.StandardButton.Ok, self)
         dialog.setStyleSheet("QMessageBox { background: #F3F5FA; } QMessageBox QLabel { color: #202942; }")
@@ -720,7 +782,7 @@ class MainWindow(QMainWindow):
                              timing=TimingPolicy(self.delay_min.value() * 60, self.delay_max.value() * 60),
                              fast_demo=self.fast_demo.isChecked(),
                              until_target=mode == "execute" and self.until_target.isChecked())
-        self.worker = RunnerWorker(options, self)
+        self.worker = RunnerWorker(options, self, diagnostics=self.diagnostics)
         self.worker.event.connect(self.handle_event)
         self.worker.needs_user.connect(self.request_user)
         self.worker.needs_login_retry.connect(self.request_login_retry)
@@ -733,6 +795,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(True)
         self.status.setText("Запускаю браузер")
         self.append_log("Начат запуск выбранных аккаунтов.")
+        self.telegram_button.setEnabled(False)
         self.worker.start()
 
     def append_log(self, message):
@@ -848,6 +911,7 @@ class MainWindow(QMainWindow):
         self.update_solution_label()
 
     def worker_finished(self):
+        self.telegram_button.setEnabled(True)
         self.accounts_box.setEnabled(True)
         self.settings_box.setEnabled(True)
         self.stop_button.setEnabled(False)
@@ -916,9 +980,15 @@ class MainWindow(QMainWindow):
 
 
 def main(argv=None):
+    from .launch import main as launch
+    return launch(argv)
+
+
+def run_gui(diagnostics, notices):
     try:
         prepare_qt_plugins(Path.cwd() / "data" / "qt-plugins")
     except (AppError, OSError) as exc:
+        diagnostics.incident("Сбой запуска Qt", "Не удалось подготовить графическую среду.", exc)
         print(str(exc) if isinstance(exc, AppError) else "Не удалось подготовить графический модуль.", file=sys.stderr)
         return 1
     app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -926,7 +996,8 @@ def main(argv=None):
     app.setOrganizationName("MIPT Auto Local")
     app.setStyleSheet(STYLE)
     configure_logging(Path.cwd() / "data")
-    window = MainWindow()
+    window = MainWindow(diagnostics=diagnostics)
+    notices.message.connect(window.append_log)
     window.show()
     return app.exec()
 

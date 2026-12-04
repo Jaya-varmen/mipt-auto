@@ -78,6 +78,7 @@ def run_sequence(portal, tasks, library, store, control: RunControl,
                 notify("task_state", "Нет решения в базе — пропуск")
                 previous_accepted = False
                 continue
+            notify("solution_code", solution.code)
             notify("task_state", "Открываю задачу")
             if previous_accepted:
                 portal.next_task(task)
@@ -88,6 +89,7 @@ def run_sequence(portal, tasks, library, store, control: RunControl,
         except Cancelled:
             raise
         except EditorMismatch as exc:
+            notify("incident", {"kind": "Сбой ввода", "summary": "После попыток восстановления код не подтверждён. Задача пропущена без отправки.", "error": exc})
             result.skipped_errors += 1
             notify("task_state", "Код не совпал · задача пропущена без отправки")
             notify("log", f"{task.task_id}: {exc} Перехожу к следующей задаче.")
@@ -105,6 +107,8 @@ def run_sequence(portal, tasks, library, store, control: RunControl,
             previous_accepted = False
             continue
         notify("task_state", state.value)
+        if state == Result.REJECTED:
+            notify("incident", {"kind": "Решение отклонено", "summary": "Проверка сайта отклонила отправленный код."})
         if state == Result.REJECTED and continue_on_rejected:
             result.rejected += 1
             notify("log", f"{task.task_id}: решение не прошло проверку; перехожу к следующей задаче.")

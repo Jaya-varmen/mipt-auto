@@ -411,6 +411,21 @@ class Portal:
         if kind != "monaco" and not matches:
             raise EditorMismatch("Не удалось подтвердить полный текст в редакторе. Код не отправлен.")
 
+    def _compare_editor(self, actual, expected):
+        actual = actual.replace("\r\n", "\n")
+        mismatch = actual != expected
+        detail = {"source": "полный текст", "matches": not mismatch,
+                  "expected_characters": len(expected), "actual_characters": len(actual),
+                  "expected_lines": len(expected.splitlines()), "actual_lines": len(actual.splitlines())}
+        if mismatch:
+            offset = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                          min(len(actual), len(expected)))
+            detail["first_difference_line"] = expected.count("\n", 0, offset) + 1
+            detail["first_difference_column"] = offset - expected.rfind("\n", 0, offset)
+        self.notify("editor", detail)
+        if mismatch:
+            raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
+
     def verify_editor_content(self, code: str):
         """Повторная сверка непосредственно перед отправкой, после всех задержек."""
         expected = code.replace("\r\n", "\n")
@@ -421,14 +436,17 @@ class Portal:
             if actual is None:
                 actual = self.monaco_selection(editor, "copy")
             if actual is not None:
-                if actual.replace("\r\n", "\n") != expected:
-                    raise EditorMismatch("Код в Monaco изменился после ввода. Отправка отменена.")
+                self._compare_editor(actual, expected)
             else:
-                self.verify_monaco_rendered(editor, expected.split("\n"))
+                try:
+                    self.verify_monaco_rendered(editor, expected.split("\n"))
+                except EditorMismatch as exc:
+                    self.notify("editor", {"source": "видимые строки Monaco", "matches": False, "reason": str(exc)})
+                    raise
+                self.notify("editor", {"source": "видимые строки Monaco", "matches": True})
             return
         actual = editor.input_value() if kind == "textarea" else editor.inner_text()
-        if actual.replace("\r\n", "\n") != expected:
-            raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
+        self._compare_editor(actual, expected)
 
     def execution_scope(self):
         frame_css = self.config.execution.get("frame_css")
@@ -543,6 +561,7 @@ class Portal:
                     *, timing: TimingPolicy | None = None, control: RunControl | None = None) -> Result:
         control = control or RunControl()
         control.check()
+        self.last_submission_trace = None
         self.config.validate()
         if not self.config.execution:
             raise AppError("Сначала настройте execution по реальной тестовой странице. Селекторы ещё неизвестны.")
@@ -604,6 +623,7 @@ class Portal:
             control.check()
             self.notify("phase", "Ввожу решение в редактор")
             for attempt in range(1, 4):
+                self.notify("attempt", attempt)
                 control.check()
                 self.verify_task(task)
                 if self.accepted_marker() or self.rejected_marker():
@@ -670,6 +690,7 @@ class Portal:
             self.page.on("response", record_response)
             store.transition(run_id, "submitting")
             control.check()
+            self.notify("submission", {"click_attempted": True, "click_event_seen": None})
             submitted = True  # Даже ошибка click не доказывает, что отправки не было.
             try:
                 try:
@@ -678,7 +699,10 @@ class Portal:
                     result = self.wait_result(task, control)
                 except Cancelled:
                     raise
-                except (AppError, PlaywrightError):
+                except (AppError, PlaywrightError) as exc:
+                    trace["error_type"] = type(exc).__name__
+                    from .run_diagnostics import clean
+                    trace["error"] = clean(str(exc).split("Call log:")[0], 500)
                     result = Result.UNKNOWN
                 if result in {Result.UNKNOWN, Result.TIMEOUT} and self.course_confirms_completion(task, control):
                     result = Result.ACCEPTED
@@ -688,6 +712,7 @@ class Portal:
                         trace["click_event_seen"] = self.page.evaluate("window.__miptSubmitClickSeen === true")
                     except PlaywrightError:
                         pass
+                self.notify("submission", {"click_attempted": True, **trace})
                 self.page.remove_listener("request", record_request)
                 self.page.remove_listener("response", record_response)
             store.transition(run_id, result.value)

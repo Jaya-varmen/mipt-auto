@@ -277,3 +277,42 @@ def test_mandatory_counter_is_live_and_separate_by_account_and_course(app, tmp_p
         assert reopened.accounts_table.item(0, 3).text() == "—"
     finally:
         reopened.close()
+
+
+def test_telegram_setup_survives_reopen_and_delivers_in_background(app, tmp_path):
+    import threading
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QLineEdit
+    from mipt_auto.run_diagnostics import Diagnostics
+
+    profile = tmp_path / "device"
+    diagnostics = Diagnostics(profile)
+    delivered = threading.Event()
+    messages = []
+    def receive(settings, batch):
+        messages.extend(batch)
+        assert threading.current_thread() is not threading.main_thread()
+        delivered.set()
+    diagnostics.outbox.send = receive
+    window = MainWindow(project_dir=tmp_path, diagnostics=diagnostics)
+    def fill_dialog():
+        dialog = app.activeModalWidget()
+        dialog.findChild(QCheckBox).setChecked(True)
+        token, chat, device = dialog.findChildren(QLineEdit)
+        assert token.echoMode() == QLineEdit.EchoMode.Password
+        token.setText("123456:" + "z" * 36)
+        chat.setText("777")
+        device.setText("Офис № 2")
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+    try:
+        QTimer.singleShot(0, fill_dialog)
+        window.telegram_button.click()
+        assert delivered.wait(3)
+        assert messages[0]["kind"] == "Проверка связи"
+        assert messages[0]["context"] == {}
+        reopened = Diagnostics(profile)
+        assert reopened.outbox.settings == diagnostics.outbox.settings
+        reopened.close()
+    finally:
+        window.close()
+        diagnostics.close()
