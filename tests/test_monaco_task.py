@@ -54,9 +54,9 @@ def test_windows_editor_recovers_empty_paste_for_119(page, config, tmp_path, dro
     page.route("**/vs/**", serve_asset)
     page.route(task.url, lambda route: route.fulfill(body=html, content_type="text/html; charset=utf-8"))
     page.add_init_script(f"window.dropCount = {drop_count}")
-    page.goto(task.url)
+    page.goto(task.url, wait_until="domcontentloaded", timeout=30000)
     page.locator("h1").evaluate("(el, title) => el.textContent = title", f"Задача {task.task_id}. {task.title}")
-    page.wait_for_function("window.sent !== undefined")
+    page.wait_for_function("window.sent !== undefined", timeout=30000)
     with Store(tmp_path) as store:
         result = Portal(page, config).execute_one(task, solution, store, lambda *_: True)
         assert result == Result.ACCEPTED
