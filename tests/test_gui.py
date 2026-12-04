@@ -195,6 +195,31 @@ def test_settings_controls_keep_their_height_in_small_window(app, tmp_path):
         window.close()
 
 
+def test_header_keeps_contrast_and_wraps_long_status_on_dark_desktop(app, tmp_path):
+    from PySide6.QtGui import QColor, QPalette
+
+    window = MainWindow(project_dir=tmp_path)
+    try:
+        palette = window.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor("#303030"))
+        palette.setColor(QPalette.ColorRole.Base, QColor("#303030"))
+        window.setPalette(palette)
+        window.resize(1000, 760)
+        window.accounts_box.setEnabled(False)
+        window.settings_box.setEnabled(False)
+        window.update_button.setEnabled(False)
+        window.status.setText("Код не совпал · задача пропущена без отправки")
+        window.show()
+        app.processEvents()
+        scroll = window.centralWidget()
+        assert scroll.widget().grab().toImage().pixelColor(5, 5).name() == "#f3f5fa"
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert window.status.height() >= window.status.heightForWidth(window.status.width())
+        assert window.status.geometry().right() < window.update_button.geometry().left()
+    finally:
+        window.close()
+
+
 @pytest.mark.browser
 def test_worker_runs_two_isolated_accounts_and_keeps_gui_responsive(app, tmp_path):
     accounts = [{"id": "a", "email": "one@example.test"}, {"id": "b", "email": "two@example.test"}]

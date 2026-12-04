@@ -32,11 +32,12 @@ from .updater import Release, check_latest_release, download_release
 
 
 STYLE = """
-QMainWindow { background: #F3F5FA; }
+QMainWindow, QWidget#mainPage, QWidget#mainViewport { background-color: #F3F5FA; }
 QWidget { color: #202942; font-size: 13px; }
 QGroupBox { background: white; border: 1px solid #DBE1ED; border-radius: 12px;
-  margin-top: 14px; padding: 20px 16px 16px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 16px; padding: 0 5px; }
+  margin-top: 1.5em; padding: 16px 16px 16px; font-weight: 600; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 16px;
+  color: #202942; background-color: #F3F5FA; padding: 0 5px; }
 QLabel#subtitle, QLabel#muted { color: #66728A; }
 QLabel#title { font-size: 26px; font-weight: 700; }
 QLabel#countdown { font-size: 32px; font-weight: 600; color: #5146CD; }
@@ -44,7 +45,7 @@ QLabel#task { font-size: 17px; font-weight: 600; }
 QLabel#status { color: #5146CD; background: #E8E6FF; border-radius: 10px; padding: 7px 14px; }
 QPushButton { border: 1px solid #D7DDE9; border-radius: 7px; padding: 8px 13px; background: #FFFFFF; }
 QPushButton:hover { background: #F0F1FC; border-color: #AAA6E8; }
-QPushButton:disabled { color: #9CA5B7; border-color: #E3E7EF; background: #F7F8FB; }
+QPushButton:disabled { color: #58667C; border-color: #E3E7EF; background: #F7F8FB; }
 QPushButton#primary { background: #5D51D8; color: white; border: 0; padding: 12px 23px; font-weight: 600; }
 QPushButton#primary:hover { background: #4B40C1; }
 QPushButton#primary:disabled { background: #D8D4EF; color: #9290A4; }
@@ -155,23 +156,29 @@ class MainWindow(QMainWindow):
 
     def _build(self):
         root = QWidget()
+        root.setObjectName("mainPage")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         outer = QVBoxLayout(root)
         outer.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         outer.setContentsMargins(26, 22, 26, 22)
         outer.setSpacing(15)
         header = QHBoxLayout()
         titles = QVBoxLayout()
+        titles.setSpacing(3)
+        titles.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         title = QLabel(f"MIPT Auto · {__version__}")
         title.setObjectName("title")
         subtitle = QLabel("Аккаунты, задачи и контроль выполнения")
         subtitle.setObjectName("subtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
-        header.addLayout(titles)
-        header.addStretch()
+        header.addLayout(titles, 1)
         self.status = QLabel("Готово к запуску")
         self.status.setObjectName("status")
-        header.addWidget(self.status, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.status.setWordWrap(True)
+        self.status.setMaximumWidth(320)
+        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.addWidget(self.status, 1, Qt.AlignmentFlag.AlignVCenter)
         self.update_button = QPushButton("Проверить обновления")
         header.addWidget(self.update_button)
         outer.addLayout(header)
@@ -354,6 +361,8 @@ class MainWindow(QMainWindow):
         actions.addWidget(self.start_button)
         outer.addLayout(actions)
         scroll = QScrollArea()
+        scroll.viewport().setObjectName("mainViewport")
+        scroll.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(root)
