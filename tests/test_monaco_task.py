@@ -33,7 +33,7 @@ def editor_session(browser, config):
         yield page
 
 
-EDITOR_HTML = """<h1></h1><div id="host" style="position:relative;width:650px;height:250px;overflow:hidden"></div>
+EDITOR_HTML = r"""<h1></h1><div id="host" style="position:relative;width:650px;height:250px;overflow:hidden"></div>
     <button id="check">Проверить код</button><div role="status"></div>
     <script src="/vs/loader.js"></script><script>
     require.config({paths:{vs:'/vs'}});
@@ -48,7 +48,13 @@ EDITOR_HTML = """<h1></h1><div id="host" style="position:relative;width:650px;he
       window.pastes = 0;
       body.addEventListener('paste', () => window.pastes++, true);
       window.dropped = 0;
-      ed.onDidChangeModelContent(() => {
+      window.bulkChanges = [];
+      window.firstLines = [];
+      ed.onDidChangeModelContent(event => {
+        for (const change of event.changes) {
+          if (change.text.trim() && /[\r\n]/.test(change.text.trim())) window.bulkChanges.push(change.text);
+        }
+        window.firstLines.push(ed.getModel().getLineContent(1));
         if (window.dropped < window.dropCount && ed.getValue() === window.expected) {
           window.dropped++;
           queueMicrotask(() => ed.executeEdits('test-drop', [{range:ed.getModel().getFullModelRange(), text:''}]));
@@ -56,6 +62,7 @@ EDITOR_HTML = """<h1></h1><div id="host" style="position:relative;width:650px;he
       });
       window.sent = [];
       document.querySelector('#check').onclick = () => {
+        window.selectedOnSubmit = !ed.getSelection().isEmpty();
         window.sent.push(ed.getValue());
         document.querySelector('[role=status]').innerText = 'Решение принято! Все тесты пройдены.';
       };
@@ -81,8 +88,10 @@ def run_editor_task(page, config, store, solution, drop_count=0):
     assert store.was_accepted(config.course_key, task.task_id)
     assert page.evaluate("window.dropped") == drop_count
     assert page.evaluate("window.sent") == [expected]
-    if drop_count == 0:
-        assert page.evaluate("window.pastes") == 0
+    assert page.evaluate("window.pastes") == 0
+    assert page.evaluate("window.bulkChanges") == []
+    assert page.evaluate("window.selectedOnSubmit") is False
+    assert solution.code.splitlines()[0] in page.evaluate("window.firstLines")
 
 
 def solutions(course):
@@ -103,3 +112,17 @@ def test_windows_editor_first_four_without_shared_clipboard(editor_session, conf
     with Store(tmp_path) as store:
         for task_id in ("1.1.1", "1.1.2", "1.1.3", "1.1.4"):
             run_editor_task(editor_session, config, store, library[task_id])
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("course", ["8-9", "10-11"])
+def test_windows_editor_last_task_submits_line_by_line(editor_session, config, tmp_path, course):
+    with Store(tmp_path) as store:
+        run_editor_task(editor_session, config, store, solutions(course)["1.6.15"])
+
+
+@pytest.mark.browser
+def test_windows_editor_preserves_tabs_blank_lines_and_long_strings(editor_session, config, tmp_path):
+    code = "for i in range(2):\n\tprint('" + "x" * 170 + "')\n\nprint('готово')\n"
+    with Store(tmp_path) as store:
+        run_editor_task(editor_session, config, store, Solution("demo", "1.1.1", "Отступы", code))

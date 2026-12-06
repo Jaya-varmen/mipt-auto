@@ -273,7 +273,7 @@ def main() -> int:
         print(exc, file=sys.stderr)
         subprocess.Popen([sys.executable, "-m", "mipt_auto.gui"], cwd=args.project_dir)
         return 1
-    subprocess.Popen([sys.executable, "-m", "mipt_auto.launch"], cwd=args.project_dir)
+    subprocess.Popen([sys.executable, "-m", "mipt_auto.gui"], cwd=args.project_dir)
     return 0
 
 

@@ -87,6 +87,30 @@ def test_execution_repairs_code_changed_after_input_before_submitting(page, conf
         assert page.evaluate("window.demoSubmissions") == 1
 
 
+def test_windows_editor_waits_for_submit_without_rewriting_valid_code(page, config, tmp_path):
+    portal, tasks = prepare(page, config)
+    task = tasks[0]
+    portal.open_task(task)
+    original_fill = portal.fill_editor
+    inputs = []
+
+    def delayed_button(code):
+        inputs.append(code)
+        original_fill(code)
+        portal.submit_button().evaluate("""el => {
+            el.disabled = true;
+            setTimeout(() => { el.disabled = false; }, 700);
+        }""")
+
+    portal.fill_editor = delayed_button
+    code = "print('Привет, стенд!')\n"
+    with Store(tmp_path / "data") as store:
+        result = portal.execute_one(task, Solution("demo", task.task_id, task.title, code), store, lambda *_: True)
+    assert result == Result.ACCEPTED
+    assert inputs == [code]
+    assert page.evaluate("window.demoSubmissions") == 1
+
+
 def test_execution_retries_interrupted_editor_input(page, config, tmp_path):
     portal, tasks = prepare(page, config)
     task = tasks[0]

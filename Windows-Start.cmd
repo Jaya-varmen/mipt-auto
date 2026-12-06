@@ -8,7 +8,7 @@ if not exist ".venv-win\Scripts\python.exe" (
     exit /b 1
 )
 
-".venv-win\Scripts\python.exe" -m mipt_auto.launch
+".venv-win\Scripts\python.exe" -m mipt_auto.gui
 if errorlevel 1 (
     echo The application stopped with an error.
     pause

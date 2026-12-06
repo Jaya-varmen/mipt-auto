@@ -58,51 +58,17 @@ class RunnerWorker(QThread):
     needs_login_retry = Signal(str)
     completed = Signal(str, bool)
 
-    def __init__(self, options: RunOptions, parent=None, diagnostics=None):
+    def __init__(self, options: RunOptions, parent=None):
         super().__init__(parent)
         self.options = options
-        self.diagnostics = diagnostics
-        self.report_page = None
-        self.report_task_url = None
-        self.task_urls = {}
-        self.control = RunControl(self.report_event)
+        self.control = RunControl(self.event.emit)
         self.resume_event = threading.Event()
         self.last_phase = "запуск"
 
     def report_event(self, kind, value):
-        if kind == "task":
-            self.report_task_url = self.task_urls.get(value["id"])
-        if self.diagnostics:
-            if kind == "incident":
-                self.report_incident(**value)
-            else:
-                self.diagnostics.event(kind, value)
-        if kind in {"solution_code", "editor", "submission", "incident", "attempt", "login_error"}:
-            return
         if kind == "phase":
             self.last_phase = value
         self.event.emit(kind, value)
-
-    def report_incident(self, kind, summary, error=None):
-        diagnostics = self.diagnostics
-        if not diagnostics or not diagnostics.outbox.settings.enabled:
-            return
-        # Привязываем вывод проверки к текущей странице задачи, а не к предыдущей.
-        detail = {}
-        page = self.report_page
-        if page is not None:
-            try:
-                detail["page_closed"] = page.is_closed()
-                if not detail["page_closed"] and self.report_task_url and page.url == self.report_task_url:
-                    detail["editor_count"] = page.locator(".monaco-editor").count()
-                    panels = page.locator("[role=tabpanel][id$='-content-output']:visible")
-                    if panels.count() == 1:
-                        from .run_diagnostics import clean
-                        detail["output"] = clean(panels.first.inner_text(timeout=750), 4000)
-            except Exception:
-                detail["inspection"] = "Страница недоступна для диагностики"
-        diagnostics.update(page=detail)
-        diagnostics.incident(kind, summary, error)
 
     def stop(self):
         self.control.stop()
@@ -130,10 +96,6 @@ class RunnerWorker(QThread):
 
     def skip_failed_task(self, task, problem, page):
         self.control.check()
-        if isinstance(problem, Result):
-            self.report_incident("Итог не подтверждён", f"После отправки получен статус {problem.value}. Повтора отправки нет.")
-        else:
-            self.report_incident("Ошибка выполнения задачи", "Сбой при обработке задачи.", problem)
         if page.is_closed():
             return False
         if isinstance(problem, Result):
@@ -154,7 +116,6 @@ class RunnerWorker(QThread):
             if not browser.is_connected():
                 raise AppError("Браузер закрылся. Выполнение остановлено.") from exc
             reason = str(exc) if isinstance(exc, AppError) else "Ошибка вкладки браузера."
-            self.report_incident("Сбой аккаунта", "Обработка аккаунта прервана.", exc)
             failures.append(account["email"])
             self.report_event("log", f"{account['email']}: {reason} Обработка аккаунта завершена.")
 
@@ -192,8 +153,6 @@ class RunnerWorker(QThread):
     def run(self):
         opts = self.options
         try:
-            if self.diagnostics:
-                self.diagnostics.begin_run(opts.mode)
             opts.timing.validate()
             if not opts.accounts:
                 raise AppError("Выберите хотя бы один аккаунт.")
@@ -208,10 +167,6 @@ class RunnerWorker(QThread):
                 raise AppError("ID задачи модуля должен выглядеть как 1.1.5.")
             with demo_server() if opts.mode == "demo" else nullcontext(None) as demo_url:
                 config = demo_config(demo_url, "chrome") if demo_url else load_config(opts.config_path)
-                if self.diagnostics:
-                    self.diagnostics.update(course=config.course_key, editor_kind=config.execution.get("editor_kind"),
-                                            input_delay_seconds=[opts.timing.min_seconds, opts.timing.max_seconds],
-                                            target_73=opts.until_target)
                 if opts.mode in {"execute", "single", "attestation_run"} and not config.execution:
                     raise AppError("Профиль отправки ещё не проверен. Навигация доступна в режиме просмотра.")
                 if demo_url:
@@ -236,8 +191,6 @@ class RunnerWorker(QThread):
                     unknown_bank = UnknownAttestationBank(
                         unknown_path(opts.data_dir, config.course_key), config.course_key)
                 with browser_engine(config, headless=opts.headless) as browser:
-                    if self.diagnostics:
-                        self.diagnostics.update(browser_version=getattr(browser, "version", None))
                     total_accepted = 0
                     total_completed = 0
                     total_missing = 0
@@ -250,21 +203,12 @@ class RunnerWorker(QThread):
                     account_failures = []
                     for index, account in enumerate(opts.accounts):
                         self.control.check()
-                        self.task_urls = {}
-                        self.report_page = self.report_task_url = None
-                        if self.diagnostics:
-                            self.diagnostics.update(reset=("task", "solution", "editor", "submission", "page", "attempt", "login_failure"),
-                                                    account_index=index + 1, account_count=len(opts.accounts),
-                                                    login=not demo_url, phase="Открытие курса" if demo_url else "Вход в аккаунт")
                         self.event.emit("account", {"index": index + 1, "total": len(opts.accounts), "email": account["email"], "id": account["id"]})
                         with self.account_errors(browser, account_failures, account), account_session(browser, config) as (context, page):
                             if not demo_url:
                                 page = self.login_account(
                                     context, page, account, CredentialVault(opts.accounts_path)
                                 )
-                            self.report_page = page
-                            if self.diagnostics:
-                                self.diagnostics.update(reset=("login_failure",), login=False, phase="Открытие курса")
                             portal = Portal(
                                 page, config, self.report_event, self.control,
                                 transition_pause_range=(0.0, 2.0)
@@ -284,12 +228,10 @@ class RunnerWorker(QThread):
                                                                     progress_ids=MANDATORY_IDS if not demo_url else set())
                             except Cancelled:
                                 raise
-                            except (AppError, PlaywrightError) as exc:
+                            except (AppError, PlaywrightError):
                                 if opts.mode not in {"attestation_collect", "attestation_run"}:
                                     raise
-                                self.report_incident("Сбой чтения модуля", "Переход к аттестации без счётчика модуля.", exc)
                                 self.report_event("log", "Не удалось прочитать прогресс модуля перед аттестацией.")
-                            self.task_urls = {t.task_id: t.url for t in module_tasks}
                             if not demo_url and module_tasks:
                                 progress = MandatoryProgress.from_tasks(module_tasks)
                                 self.report_event("mandatory", progress.label)
@@ -297,7 +239,6 @@ class RunnerWorker(QThread):
                                 collector = AttestationCollector(
                                     portal, opts.data_dir / "attestation-diagnostic.json")
                                 tasks = collector.collect_tasks()
-                                self.task_urls = {t.task_id: t.url for t in tasks}
                                 self.event.emit("tasks", [{"id": t.task_id, "title": t.title,
                                                            "status": t.status} for t in tasks])
                                 with Store(opts.data_dir, account_id=account["id"]) as store:
@@ -329,10 +270,9 @@ class RunnerWorker(QThread):
                                         raise TaskUnavailable("Выбранная задача не найдена в модуле.")
                                 self.event.emit("tasks", [{"id": t.task_id, "title": t.title, "status": "Не собрано"}
                                                           for t in tasks])
-                                self.task_urls = {t.task_id: t.url for t in tasks}
                                 for task_index, task in enumerate(tasks):
                                     self.control.check()
-                                    self.report_event("task", {"index": task_index + 1, "total": len(tasks),
+                                    self.event.emit("task", {"index": task_index + 1, "total": len(tasks),
                                                              "id": task.task_id, "title": task.title})
                                     key = int(task.task_id) if opts.mode == "attestation_collect" else task.task_id
                                     already_collected = (condition_bank.has(config.course_key, key)
@@ -429,15 +369,8 @@ class RunnerWorker(QThread):
         except Cancelled:
             self.completed.emit("Остановлено оператором. Неопределённую отправку проверьте на сайте.", False)
         except AppError as exc:
-            self.report_incident("Запуск остановлен", "Программа прервала запуск.", exc)
             self.completed.emit(str(exc), False)
-        except PlaywrightError as exc:
-            self.report_incident("Сбой браузера", "Управляемый браузер остановился.", exc)
+        except PlaywrightError:
             self.completed.emit(f"Ошибка браузера на этапе «{self.last_phase}». Проверьте открытый экран; повторной отправки нет.", False)
         except Exception as exc:
-            self.report_incident("Исключение в очереди", "Необработанная ошибка рабочего потока.", exc)
             self.completed.emit(f"Не удалось завершить запуск ({type(exc).__name__}). Проверьте установку и локальные файлы.", False)
-        finally:
-            self.report_page = None
-            if self.diagnostics:
-                self.diagnostics.end_run()

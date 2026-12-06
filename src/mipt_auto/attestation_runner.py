@@ -45,14 +45,12 @@ def run_attestation(portal, collector, tasks, library: AttestationSolutions,
                 notify("task_state", "Нет решения · условие сохранено, пропуск")
                 continue
             solution = Solution(portal.config.course_key, task.task_id, task.title, code)
-            notify("solution_code", solution.code)
             notify("task_state", "Решение найдено · выполняю")
             state = portal.execute_one(task, solution, store, lambda *_: True,
                                        timing=timing, control=control)
         except Cancelled:
             raise
         except EditorMismatch as exc:
-            notify("incident", {"kind": "Сбой ввода", "summary": "После попыток восстановления код не подтверждён. Задача пропущена без отправки.", "error": exc})
             result.skipped_errors += 1
             notify("task_state", "Код не совпал · задача пропущена без отправки")
             notify("log", f"ПА {task.task_id}: {exc} Перехожу к следующей задаче.")
@@ -69,7 +67,6 @@ def run_attestation(portal, collector, tasks, library: AttestationSolutions,
             result.points += 5
             notify("task_state", f"Принята · {result.points}/30 баллов")
         elif state == Result.REJECTED:
-            notify("incident", {"kind": "Решение отклонено", "summary": "Проверка аттестации отклонила отправленный код."})
             result.rejected += 1
             notify("task_state", "Решение не принято · следующая задача")
         elif state in {Result.TIMEOUT, Result.UNKNOWN}:

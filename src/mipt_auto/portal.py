@@ -230,14 +230,13 @@ class Portal:
     def focus_monaco(self, editor):
         lines = editor.locator(".view-lines").filter(visible=True)
         surface = lines if lines.count() == 1 else editor
-        surface.click(position={"x": 40 if surface is lines else 120, "y": 12}, timeout=1500)
         # Фокус внутри Shadow DOM проверяем относительно корня самого редактора.
         focus_field = """root => {
             const doc = root.getRootNode();
             let field = doc.activeElement;
             if (!field || field === doc.body || field === doc.host || !root.contains(field)) {
-                const input = root.querySelector('.native-edit-context, textarea.inputarea');
-                if (input) { input.focus(); field = doc.activeElement; }
+                const input = root.querySelector('.native-edit-context, textarea.inputarea, [role="textbox"]');
+                if (input) { input.focus({preventScroll:true}); field = doc.activeElement; }
             }
             return !!field && (root.contains(field) || (
                 field.matches('textarea.inputarea') && doc.querySelectorAll('.monaco-editor').length === 1));
@@ -250,21 +249,6 @@ class Portal:
                 raise EditorMismatch("Фокус ввода не перешёл в Monaco.")
             surface.click(position={"x": 40 if surface is lines else 120, "y": 12}, timeout=1500)
             self.page.wait_for_timeout(100)
-
-    def monaco_selection(self, editor, action, code=None):
-        """Обмен через обработчик Monaco, без системного буфера обмена."""
-        self.focus_monaco(editor)
-        self.page.keyboard.press("ControlOrMeta+A")
-        return editor.evaluate("""(root, {action, code}) => {
-            const field = root.getRootNode().activeElement;
-            if (!field || !root.contains(field)) return null;
-            const data = new DataTransfer();
-            if (action === 'paste') data.setData('text/plain', code);
-            const event = new ClipboardEvent(action, {clipboardData:data, bubbles:false, cancelable:true});
-            field.dispatchEvent(event);
-            if (action === 'paste') return event.defaultPrevented;
-            return data.types.includes('text/plain') ? data.getData('text/plain') : null;
-        }""", {"action": action, "code": code})
 
     def monaco_rendered_lines(self, editor) -> dict[int, str]:
         """Monaco отдаёт номер видимой строки через top/height, пробелы — как NBSP."""
@@ -279,30 +263,59 @@ class Portal:
             }).filter(Boolean)""")
         return {item["index"]: item["text"] for item in records}
 
-    def monaco_line(self, editor, index: int, expected: str | None = None) -> str | None:
-        for _ in range(20):
-            value = self.monaco_rendered_lines(editor).get(index)
-            if value is not None and (expected is None or value == expected):
-                return value
-            self.page.wait_for_timeout(50)
-        return self.monaco_rendered_lines(editor).get(index)
+    def monaco_caret_line(self, editor):
+        """При пустом выделении Monaco может вернуть строку с исходными табами и пробелами."""
+        return editor.evaluate(r"""root => {
+            const field = root.getRootNode().activeElement;
+            const number = Number(root.querySelector('.active-line-number')?.textContent);
+            if (!root.contains(field) || !Number.isInteger(number) || number < 1) return null;
+            const data = new DataTransfer();
+            field.dispatchEvent(new ClipboardEvent('copy', {clipboardData:data, cancelable:true}));
+            const meta = data.getData('vscode-editor-data');
+            const line = data.getData('text/plain').replace(/\r\n/g, '\n');
+            if (!meta || !JSON.parse(meta).isFromEmptySelection || !/^[^\n]*\n$/.test(line)) return null;
+            return [number - 1, line.slice(0, -1)];
+        }""")
 
-    def monaco_line_shorter(self, editor, index: int, previous_length: int) -> str | None:
+    def monaco_line(self, editor, index, expected=None, *, shorter_than=None):
         for _ in range(20):
-            value = self.monaco_rendered_lines(editor).get(index)
-            if value is not None and len(value) < previous_length:
+            if self.control:
+                self.control.check()
+            caret = self.monaco_caret_line(editor)
+            if caret is None:
+                value = self.monaco_rendered_lines(editor).get(index)
+            else:
+                value = caret[1] if caret[0] == index else None
+            if (value is not None and (expected is None or value == expected)
+                    and (shorter_than is None or len(value) < shorter_than)):
                 return value
             self.page.wait_for_timeout(50)
-        return self.monaco_rendered_lines(editor).get(index)
+        return value
 
     def verify_monaco_rendered(self, editor, expected_lines: list[str]):
-        # После паузы фокус может оказаться вне редактора. Без фокуса PageDown
-        # прокрутит страницу, и часть виртуализированных строк останется непроверенной.
-        lines = editor.locator(".view-lines").filter(visible=True)
-        if lines.count() == 1:
-            lines.click(position={"x": 40, "y": 18}, timeout=1500)
-        else:
-            editor.click(position={"x": 120, "y": 24}, timeout=1500)
+        self.focus_monaco(editor)
+        end = "Meta+ArrowDown" if sys.platform == "darwin" else "Control+End"
+        self.page.keyboard.press(end)
+        self.page.wait_for_timeout(50)
+        caret = self.monaco_caret_line(editor)
+        if caret is not None:
+            try:
+                if caret[0] != len(expected_lines) - 1:
+                    raise EditorMismatch("Число строк в Monaco отличается от решения. Код не отправлен.")
+                for index in reversed(range(len(expected_lines))):
+                    deadline = time.monotonic() + 3
+                    while caret and caret[0] > index and time.monotonic() < deadline:
+                        if self.control:
+                            self.control.check()
+                        self.page.keyboard.press("ArrowUp")
+                        self.page.wait_for_timeout(35)
+                        caret = self.monaco_caret_line(editor)
+                    if caret != [index, expected_lines[index]]:
+                        raise EditorMismatch(f"Текст Monaco отличается в строке {index + 1}. Код не отправлен.")
+            finally:
+                self.page.keyboard.press(end)
+            return
+        # Редакторы без команды чтения строки проверяем по видимой разметке.
         self.page.keyboard.press("Meta+ArrowUp" if sys.platform == "darwin" else "Control+Home")
         self.page.wait_for_timeout(50)
         checked = set()
@@ -328,12 +341,11 @@ class Portal:
         raise EditorMismatch(f"Не удалось проверить все строки Monaco ({len(checked)} из {len(expected_lines)}). Код не отправлен.")
 
     def fill_monaco_lines(self, editor, code: str):
-        """Enter добавляет отступ автоматически; перед каждой строкой удаляем его."""
+        """Сохраняем совпавшую часть автоотступа и вводим остаток строки из базы."""
         expected = code.replace("\r\n", "\n")
         lines = expected.split("\n")
         self.clear_monaco(editor)
-        model = self.monaco_text(editor)
-        model_available = model is not None
+        model_available = self.monaco_text(editor) is not None
         prefix = ""
         for index, line in enumerate(lines):
             if self.control:
@@ -347,30 +359,30 @@ class Portal:
                     raise EditorMismatch(f"Редактор Monaco изменил строки перед строкой {index + 1}. Код не отправлен.")
                 for _ in range(50):
                     indentation = current[len(prefix):] if model_available else current
-                    if not indentation:
-                        break
-                    if not indentation.isspace() or "\n" in indentation:
+                    if indentation and (not indentation.isspace() or "\n" in indentation):
                         raise EditorMismatch("Редактор Monaco добавил неожиданный текст. Код не отправлен.")
+                    if line.startswith(indentation):
+                        break
                     self.page.keyboard.press("Backspace")
                     updated = (self.monaco_text(editor) if model_available
-                               else self.monaco_line_shorter(editor, index, len(current)))
+                               else self.monaco_line(editor, index, shorter_than=len(current)))
                     if updated is None or len(updated) >= len(current):
                         raise EditorMismatch(f"Не удалось убрать автоматический отступ Monaco в строке {index + 1}. Код не отправлен.")
                     current = updated
                 else:
                     raise EditorMismatch("Слишком большой автоматический отступ Monaco. Код не отправлен.")
-                if model_available and current != prefix:
-                    raise EditorMismatch("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
-                if not model_available and self.monaco_line(editor, index, "") != "":
-                    raise EditorMismatch("Не удалось очистить автоматический отступ Monaco. Код не отправлен.")
-            if line:
-                self.page.keyboard.insert_text(line)
-                prefix += line
-            model = self.monaco_text(editor)
-            if (model is not None and model != prefix) or (model is None and self.monaco_line(editor, index, line) != line):
+            else:
+                indentation = ""
+            remainder = line[len(indentation):]
+            if remainder:
+                self.page.keyboard.insert_text(remainder)
+            prefix += line
+            if model_available:
+                matches = self.monaco_text(editor) == prefix
+            else:
+                matches = self.monaco_line(editor, index, line) == line
+            if not matches:
                 raise EditorMismatch(f"Текст в Monaco отличается от решения после строки {index + 1}. Код не отправлен.")
-        if self.monaco_text(editor) is None:
-            self.verify_monaco_rendered(editor, lines)
 
     def clear_monaco(self, editor):
         """Полностью удаляет прежний код и дожидается пустой модели/видимой строки."""
@@ -378,6 +390,8 @@ class Portal:
             if self.control:
                 self.control.check()
             self.focus_monaco(editor)
+            if self.monaco_text(editor) == "":
+                return
             self.page.keyboard.press("ControlOrMeta+A")
             self.page.keyboard.press("Backspace")
             for _ in range(20):
@@ -395,36 +409,38 @@ class Portal:
 
     def fill_editor(self, code: str):
         kind = self.config.execution["editor_kind"]
+        self.notify("phase", "Ввожу решение построчно")
         if kind == "monaco":
             editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
-            self.notify("phase", "Вставляю решение целиком в Monaco")
-            self.clear_monaco(editor)
-            self.page.keyboard.insert_text(code.replace("\r\n", "\n"))
-        else:
-            editor = one_visible(self.execution_locator("editor"), "редактор")
-            actual = editor.evaluate("e => ({tag:e.tagName.toLowerCase(), editable:e.isContentEditable})")
-            if (kind == "textarea" and actual["tag"] != "textarea") or (kind == "contenteditable" and not actual["editable"]):
-                raise AppError("Редактор не соответствует профилю. Отправка остановлена.")
-            editor.fill(code)
-            inserted = editor.input_value() if kind == "textarea" else editor.inner_text()
-            matches = inserted.replace("\r\n", "\n").rstrip("\n") == code.replace("\r\n", "\n").rstrip("\n")
-        if kind != "monaco" and not matches:
-            raise EditorMismatch("Не удалось подтвердить полный текст в редакторе. Код не отправлен.")
-
-    def _compare_editor(self, actual, expected):
-        actual = actual.replace("\r\n", "\n")
-        mismatch = actual != expected
-        detail = {"source": "полный текст", "matches": not mismatch,
-                  "expected_characters": len(expected), "actual_characters": len(actual),
-                  "expected_lines": len(expected.splitlines()), "actual_lines": len(actual.splitlines())}
-        if mismatch:
-            offset = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
-                          min(len(actual), len(expected)))
-            detail["first_difference_line"] = expected.count("\n", 0, offset) + 1
-            detail["first_difference_column"] = offset - expected.rfind("\n", 0, offset)
-        self.notify("editor", detail)
-        if mismatch:
-            raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
+            self.fill_monaco_lines(editor, code)
+            return
+        editor = one_visible(self.execution_locator("editor"), "редактор")
+        actual = editor.evaluate("e => ({tag:e.tagName.toLowerCase(), editable:e.isContentEditable})")
+        if (kind == "textarea" and actual["tag"] != "textarea") or (kind == "contenteditable" and not actual["editable"]):
+            raise AppError("Редактор не соответствует профилю. Отправка остановлена.")
+        editor.fill("")
+        editor.focus()
+        for index, line in enumerate(code.replace("\r\n", "\n").split("\n")):
+            if self.control:
+                self.control.check()
+            if kind == "contenteditable":
+                # Нативный Enter в rich-text поле создаёт div/br и пробелы NBSP.
+                # В режиме кода каждая строка должна содержать точные символы решения.
+                editor.evaluate("""(el, row) => {
+                    if (row.first) {
+                        el.replaceChildren();
+                        el.style.whiteSpace = 'pre-wrap';
+                    }
+                    el.append(document.createTextNode(row.text));
+                    el.ownerDocument.getSelection().collapse(el, el.childNodes.length);
+                    el.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true,
+                        inputType:'insertText', data:row.text}));
+                }""", {"first": index == 0, "text": ("\n" if index else "") + line})
+                continue
+            if index:
+                self.page.keyboard.insert_text("\n")
+            if line:
+                self.page.keyboard.insert_text(line)
 
     def verify_editor_content(self, code: str):
         """Повторная сверка непосредственно перед отправкой, после всех задержек."""
@@ -433,20 +449,15 @@ class Portal:
         editor = one_visible(self.execution_locator("editor"), "редактор перед отправкой", timeout_ms=30000)
         if kind == "monaco":
             actual = self.monaco_text(editor)
-            if actual is None:
-                actual = self.monaco_selection(editor, "copy")
             if actual is not None:
-                self._compare_editor(actual, expected)
+                if actual.replace("\r\n", "\n") != expected:
+                    raise EditorMismatch("Код в Monaco изменился после ввода. Отправка отменена.")
             else:
-                try:
-                    self.verify_monaco_rendered(editor, expected.split("\n"))
-                except EditorMismatch as exc:
-                    self.notify("editor", {"source": "видимые строки Monaco", "matches": False, "reason": str(exc)})
-                    raise
-                self.notify("editor", {"source": "видимые строки Monaco", "matches": True})
+                self.verify_monaco_rendered(editor, expected.split("\n"))
             return
         actual = editor.input_value() if kind == "textarea" else editor.inner_text()
-        self._compare_editor(actual, expected)
+        if actual.replace("\r\n", "\n") != expected:
+            raise EditorMismatch("Код в редакторе изменился после ввода. Отправка отменена.")
 
     def execution_scope(self):
         frame_css = self.config.execution.get("frame_css")
@@ -561,7 +572,6 @@ class Portal:
                     *, timing: TimingPolicy | None = None, control: RunControl | None = None) -> Result:
         control = control or RunControl()
         control.check()
-        self.last_submission_trace = None
         self.config.validate()
         if not self.config.execution:
             raise AppError("Сначала настройте execution по реальной тестовой странице. Селекторы ещё неизвестны.")
@@ -622,40 +632,10 @@ class Portal:
                 self.notify("phase", "Продолжаю уже открытую попытку")
             control.check()
             self.notify("phase", "Ввожу решение в редактор")
-            for attempt in range(1, 4):
-                self.notify("attempt", attempt)
-                control.check()
-                self.verify_task(task)
-                if self.accepted_marker() or self.rejected_marker():
-                    raise AppError("На странице уже есть результат. Отправка остановлена.")
-                if attempt > 1 and self.attempt_state(timeout_seconds=8) != "active":
-                    raise EditorMismatch("Попытка завершилась до повторного ввода. Код не отправлен.")
+            def editor_step(action, attempt):
                 try:
-                    if attempt > 1 and self.config.execution["editor_kind"] == "monaco":
-                        editor = one_visible(self.execution_locator("editor"), "редактор Monaco", timeout_ms=10000)
-                        if attempt == 3 or not self.monaco_selection(editor, "paste", solution.code):
-                            self.notify("phase", "Восстанавливаю решение построчно")
-                            self.fill_monaco_lines(editor, solution.code)
-                    else:
-                        self.fill_editor(solution.code)
-                    self.verify_editor_content(solution.code)
-                    post_delay = timing.choose_post_input() if timing else 0
-                    if post_delay > 0:
-                        self.notify("post_delay", round(post_delay, 1))
-                        store.transition(run_id, "post_delay")
-                        control.wait_until(time.monotonic() + post_delay, self.page,
-                                           remaining=remaining if state == "ready" or self.config.execution.get("timer") else None,
-                                           reserve_seconds=timing.reserve_seconds,
-                                           wall_deadline=time.time() + post_delay)
-                    submit_button = self.submit_button()
-                    self.verify_task(task)
-                    if self.accepted_marker() or self.rejected_marker():
-                        raise AppError("На странице уже есть результат. Отправка остановлена.")
-                    self.notify("phase", "Сверяю весь код перед отправкой")
-                    self.verify_editor_content(solution.code)
-                    if not submit_button.is_enabled():
-                        raise EditorMismatch("Кнопка проверки недоступна.")
-                    break
+                    action(solution.code)
+                    return True
                 except Cancelled:
                     raise
                 except (AppError, PlaywrightError) as exc:
@@ -664,6 +644,42 @@ class Portal:
                     if self.page.is_closed() or attempt == 3:
                         raise EditorMismatch(f"Ввод не подтверждён ({attempt}/3). {reason} Код не отправлен.") from exc
                     self.notify("phase", f"{reason} Повторяю ввод ({attempt + 1}/3).")
+                    return False
+
+            for attempt in range(1, 4):
+                control.check()
+                self.verify_task(task)
+                if self.accepted_marker() or self.rejected_marker():
+                    raise AppError("На странице уже есть результат. Отправка остановлена.")
+                if attempt > 1 and self.attempt_state(timeout_seconds=8) != "active":
+                    raise EditorMismatch("Попытка завершилась до повторного ввода. Код не отправлен.")
+                if not editor_step(self.fill_editor, attempt):
+                    continue
+                post_delay = timing.choose_post_input() if timing else 0
+                if post_delay > 0:
+                    self.notify("post_delay", round(post_delay, 1))
+                    store.transition(run_id, "post_delay")
+                    control.wait_until(time.monotonic() + post_delay, self.page,
+                                       remaining=remaining if state == "ready" or self.config.execution.get("timer") else None,
+                                       reserve_seconds=timing.reserve_seconds,
+                                       wall_deadline=time.time() + post_delay)
+                submit_button = self.submit_button()
+                if not submit_button.is_enabled():
+                    if not editor_step(self.verify_editor_content, attempt):
+                        continue
+                    self.notify("phase", "Ожидаю готовности кнопки «Проверить код»")
+                    deadline = time.monotonic() + 10
+                    while not submit_button.is_enabled():
+                        control.check()
+                        if time.monotonic() >= deadline:
+                            raise AppError("Кнопка «Проверить код» осталась недоступной. Код оставлен в редакторе.")
+                        self.page.wait_for_timeout(150)
+                self.verify_task(task)
+                if self.accepted_marker() or self.rejected_marker():
+                    raise AppError("На странице уже есть результат. Отправка остановлена.")
+                self.notify("phase", "Сверяю весь код перед отправкой")
+                if editor_step(self.verify_editor_content, attempt):
+                    break
             trace = {"click_event_seen": None, "same_origin_requests": {}, "same_origin_responses": {}}
             self.last_submission_trace = trace
 
@@ -690,7 +706,6 @@ class Portal:
             self.page.on("response", record_response)
             store.transition(run_id, "submitting")
             control.check()
-            self.notify("submission", {"click_attempted": True, "click_event_seen": None})
             submitted = True  # Даже ошибка click не доказывает, что отправки не было.
             try:
                 try:
@@ -699,10 +714,7 @@ class Portal:
                     result = self.wait_result(task, control)
                 except Cancelled:
                     raise
-                except (AppError, PlaywrightError) as exc:
-                    trace["error_type"] = type(exc).__name__
-                    from .run_diagnostics import clean
-                    trace["error"] = clean(str(exc).split("Call log:")[0], 500)
+                except (AppError, PlaywrightError):
                     result = Result.UNKNOWN
                 if result in {Result.UNKNOWN, Result.TIMEOUT} and self.course_confirms_completion(task, control):
                     result = Result.ACCEPTED
@@ -712,7 +724,6 @@ class Portal:
                         trace["click_event_seen"] = self.page.evaluate("window.__miptSubmitClickSeen === true")
                     except PlaywrightError:
                         pass
-                self.notify("submission", {"click_attempted": True, **trace})
                 self.page.remove_listener("request", record_request)
                 self.page.remove_listener("response", record_response)
             store.transition(run_id, result.value)

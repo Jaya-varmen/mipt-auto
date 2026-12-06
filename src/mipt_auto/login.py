@@ -189,6 +189,5 @@ def prepare_login(context, page, account, vault, control):
         return "Данные отправлены в Leader ID. Если появилась CAPTCHA, пройдите её и нажмите «Продолжить вход»."
     except Cancelled:
         raise
-    except (PlaywrightError, AppError) as exc:
-        control.notify("login_error", {"stage": stage, "error": exc})
+    except (PlaywrightError, AppError):
         return f"Автоматический вход остановился на этапе «{stage}». Нажмите «Продолжить вход» для повторной попытки."

@@ -263,3 +263,12 @@ def test_output_program_prints_success_phrase_but_task_not_confirmed(page, confi
         <pre>Решение принято</pre></div>""")
     config.execution["accepted"] = {"scope_css": "[role=tabpanel]", "text": "Решение принято"}
     assert Portal(page, config).accepted_marker() is None
+
+
+def test_contenteditable_preserves_indentation_blank_line_and_final_newline(page, config):
+    page.set_content('<div id="code" contenteditable="true">старый код</div>')
+    config.execution.update(editor_kind="contenteditable", editor={"css": "#code"})
+    code = "for i in [1]:\n    print(i)\n\nprint(0)\n"
+    portal = Portal(page, config)
+    portal.fill_editor(code)
+    portal.verify_editor_content(code)
