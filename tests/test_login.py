@@ -100,3 +100,58 @@ def test_worker_retries_automatic_login_after_continue(monkeypatch):
     assert worker.login_account(object(), page, account, object()) is ready
     assert len(attempts) == 2
     assert len(prompts) == 1 and prompts[0][1] is True
+
+
+@pytest.mark.browser
+def test_login_uses_native_window_size_for_each_tab(browser, config):
+    from mipt_auto.browser import account_session
+
+    with account_session(browser, config) as (context, page):
+        assert page.viewport_size is None
+        assert context.new_page().viewport_size is None
+
+
+@pytest.mark.browser
+def test_login_pauses_for_manual_challenge_and_resumes_after_redirect(page):
+    from mipt_auto.login import authenticated_page
+
+    page.route("https://leader-id.ru/partner/login", lambda route: route.fulfill(
+        body="""<input autocomplete="username" type="text"><input type="password">
+              <button onclick="window.submits++">Войти</button>
+              <script>
+                window.submits = 0;
+                document.querySelector('input[type=password]').oninput = () => {
+                  const panel = document.createElement('div');
+                  panel.className = 'smart-captcha';
+                  panel.textContent = 'Ручная проверка';
+                  document.body.append(panel);
+                };
+              </script>""", content_type="text/html; charset=utf-8"))
+    page.route("https://edu.mipt.ru/member/home", lambda route: route.fulfill(
+        body="<h1>МОЁ ОБУЧЕНИЕ</h1>", content_type="text/html; charset=utf-8"))
+    page.goto("https://leader-id.ru/partner/login")
+
+    class Vault:
+        def get(self, _email):
+            return "test-secret"
+
+    control = RunControl()
+    account = {"email": "user@example.test", "has_password": True}
+    assert "CAPTCHA" in prepare_login(page.context, page, account, Vault(), control)
+    assert page.evaluate("window.submits") == 0
+    page.locator("input[type=text]").fill("manual@example.test")
+    assert "CAPTCHA" in prepare_login(page.context, page, account, Vault(), control)
+    assert page.locator("input[type=text]").input_value() == "manual@example.test"
+    assert page.evaluate("window.submits") == 0
+    page.goto("https://edu.mipt.ru/member/home")
+    assert authenticated_page(page.context) is page
+
+
+@pytest.mark.browser
+def test_login_shows_prompt_as_soon_as_challenge_is_visible(page, monkeypatch):
+    page.route("https://leader-id.ru/partner/login", lambda route: route.fulfill(
+        body='<iframe title="Проверка" src="about:blank#SmartCaptcha"></iframe>',
+        content_type="text/html; charset=utf-8"))
+    page.goto("https://leader-id.ru/partner/login")
+    monkeypatch.setattr(page, "wait_for_timeout", lambda _: pytest.fail("Запрос ручного входа задержан"))
+    assert wait_for_automatic_login(page.context, page, RunControl()) is None

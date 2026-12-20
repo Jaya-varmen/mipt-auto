@@ -20,8 +20,8 @@ def browser_engine(config: Config, *, headless: bool = False):
 
 @contextmanager
 def account_session(browser, config: Config):
-    context = browser.new_context(locale="ru-RU", viewport={"width": 1360, "height": 960},
-                                  accept_downloads=False)
+    # Вход и всплывающие окна должны видеть реальные размеры Chrome и масштаб экрана.
+    context = browser.new_context(locale="ru-RU", no_viewport=True, accept_downloads=False)
     permissions = None
     try:
         context.set_default_timeout(config.timeout_ms)

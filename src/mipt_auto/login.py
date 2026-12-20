@@ -11,6 +11,7 @@ from .errors import AppError
 
 LEADER_HOSTS = {"leader-id.ru", "www.leader-id.ru"}
 SSO_HOSTS = {"sso.2035.university"}
+CAPTCHA_PROMPT = "Пройдите CAPTCHA в Chrome. При необходимости нажмите «Войти» на странице Leader ID."
 
 
 def _pages_on(context, hosts):
@@ -44,6 +45,8 @@ def wait_for_automatic_login(context, page, control, timeout_seconds=20):
         if open_page is None:
             return None
         try:
+            if any(_captcha_visible(tab) for tab in _pages_on(context, LEADER_HOSTS)):
+                return None
             open_page.wait_for_timeout(200)
         except PlaywrightError:
             time.sleep(0.2)
@@ -106,8 +109,8 @@ def _login_field(page):
 
 def _captcha_visible(page):
     return page.locator(
-        'iframe[src*="captcha"]:visible, .h-captcha:visible, .g-recaptcha:visible, '
-        '[data-testid*="captcha"]:visible'
+        'iframe[src*="captcha" i]:visible, .smart-captcha:visible, '
+        '.h-captcha:visible, .g-recaptcha:visible, [data-testid*="captcha" i]:visible'
     ).count() > 0
 
 
@@ -160,7 +163,7 @@ def prepare_login(context, page, account, vault, control):
             if authenticated_page(context) is not None:
                 return "Вход уже выполнен."
             if _captcha_visible(login_page):
-                return "На Leader ID появилась CAPTCHA. Пройдите её в браузере, затем нажмите «Продолжить вход»."
+                return CAPTCHA_PROMPT
             login = _login_field(login_page)
             password = login_page.locator('input[type="password"]:visible')
             if login is not None and password.count() == 1:
@@ -179,6 +182,8 @@ def prepare_login(context, page, account, vault, control):
             password.fill(secret, timeout=10000)
         finally:
             secret = None
+        if _captcha_visible(login_page):
+            return CAPTCHA_PROMPT
         stage = "кнопка входа Leader ID"
         submit = login_page.get_by_role(
             "button", name=re.compile(r"^(?:Войти|Sign in|Log in)$", re.I)
@@ -186,7 +191,7 @@ def prepare_login(context, page, account, vault, control):
         if submit.count() != 1:
             return "Данные заполнены, но кнопка входа пока не распознана. Нажмите «Продолжить вход» для повторной проверки."
         submit.click(timeout=10000, no_wait_after=True)
-        return "Данные отправлены в Leader ID. Если появилась CAPTCHA, пройдите её и нажмите «Продолжить вход»."
+        return "Данные отправлены в Leader ID. Если появилась CAPTCHA, пройдите её в браузере."
     except Cancelled:
         raise
     except (PlaywrightError, AppError):
