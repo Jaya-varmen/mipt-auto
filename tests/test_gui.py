@@ -122,6 +122,10 @@ def test_gui_reads_accounts_and_password_flags_from_csv(app, tmp_path):
 def test_gui_keeps_inspection_action_explicit(app, tmp_path):
     window = MainWindow(project_dir=tmp_path)
     try:
+        window.request_user("Раскройте модуль 2")
+        assert window.continue_button.text() == "Повторить поиск"
+        assert window.continue_button.isEnabled()
+        assert "модуль 2" in window.status.text()
         window.request_user("Проверьте попытку", inspection=True)
         assert window.continue_button.text() == "Закрыть браузер"
         assert window.continue_button.isEnabled()

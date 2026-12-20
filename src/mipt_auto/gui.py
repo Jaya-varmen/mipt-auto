@@ -820,9 +820,9 @@ class MainWindow(QMainWindow):
     def request_user(self, message, inspection=False):
         self.prompt_label.setText(message)
         self.prompt_label.show()
-        self.continue_button.setText("Закрыть браузер" if inspection else "Продолжить после входа")
+        self.continue_button.setText("Закрыть браузер" if inspection else "Повторить поиск")
         self.continue_button.setEnabled(True)
-        self.status.setText("Ожидаю проверки браузера" if inspection else "Нужен ручной вход")
+        self.status.setText("Ожидаю проверки браузера" if inspection else "Проверьте модуль 2")
 
     def request_login_retry(self, message):
         self.prompt_label.setText(message)

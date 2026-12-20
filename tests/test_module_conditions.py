@@ -129,6 +129,7 @@ def test_module_two_collects_both_courses_and_resumes(page, tmp_path, monkeypatc
     monkeypatch.setattr(worker, "account_session", lambda *a: nullcontext((page.context, page)))
     job = worker.RunnerWorker(options)
     monkeypatch.setattr(job, "login_account", lambda *a: page)
+    monkeypatch.setattr(job, "ask_user", lambda message, *_: pytest.fail(message))
     monkeypatch.setattr(Portal, "pause_before_transition", lambda *_: None)
     events, finished = [], []
     job.event.connect(lambda key, value: events.append((key, value)))
@@ -166,3 +167,103 @@ def test_module_two_ignores_old_attestation_progress(tmp_path):
         run = store.begin_run("python-8-9", "1")
         store.transition(run, "accepted")
         assert store.was_accepted("python-8-9", "1")
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("opened", [True, False])
+def test_module_two_title_ignores_progress_and_clicks_only_heading(page, config, opened):
+    config.course_key = "python-10-11"
+    config.navigation_timeout_ms = 1500
+    config.collection = {"title_css": ":scope > span", "settle_seconds": 0.1}
+    html = f"""<meta charset="utf-8">
+        <details><summary>Пройдено Промежуточная аттестация по модулю 1</summary></details>
+        <details id="target" {'open' if opened else ''}>
+          <summary style="height:195px" onclick="if (event.target.id !== 'title') event.preventDefault()">
+            <div>0%</div><h3 id="title">Модуль 2. Структуры данных, файлы и разбор ошибок</h3>
+            <span>Занятий посещено 0 из 6</span>
+          </summary>
+          <details id="topic">
+            <summary><span>0%</span><strong>Тема 2.1. Структуры данных</strong></summary>
+            <a href="/course/task/1"><span>Задача 2.1.1. Список</span><span>обязательно</span></a>
+          </details>
+        </details>
+        <details id="pa"><summary>Недоступно Промежуточная аттестация по модулю 2</summary>
+          <a href="/course/pa">Задача 2.1.2. Не включать</a></details>
+        <details><summary>Модуль 20. Лишний</summary></details>"""
+    page.route(config.course_url, lambda route: route.fulfill(body=html, content_type="text/html"))
+    page.goto(config.base_url)
+    portal = Portal(page, config)
+    portal.navigate(lambda *_: pytest.fail("Ручной вход не требуется"))
+    assert [t.task_id for t in portal.collect_tasks()] == ["2.1.1"]
+    assert page.locator("details[open]").count() == 2
+    assert not page.locator("#pa").evaluate("el => el.open")
+
+
+@pytest.mark.browser
+def test_module_two_opens_button_and_limits_collection_to_its_panel(page, config):
+    config.course_key = "python-8-9"
+    config.navigation_timeout_ms = 1500
+    config.collection = {"settle_seconds": 0.1}
+    page.goto(config.base_url)
+    html = """<meta charset="utf-8"><main>
+        <button aria-expanded="false" aria-controls="second"
+                onclick="second.hidden=false;this.setAttribute('aria-expanded','true')">
+            <span>0%</span><span>Модуль&nbsp;2. Списки</span>
+        </button>
+        <div id="second" hidden><a href="/course/task/1">Задача 2.1.1. Сумма</a></div>
+        <a href="/course/not-here">Задача 2.2.2. Чужая</a>
+        </main>"""
+    page.route(config.course_url, lambda route: route.fulfill(body=html, content_type="text/html"))
+    portal = Portal(page, config)
+    portal.navigate(lambda *_: None)
+    assert [t.title for t in portal.collect_tasks()] == ["Сумма"]
+
+
+@pytest.mark.browser
+def test_module_two_retry_uses_open_course_without_login_or_reload(page, config, monkeypatch):
+    from mipt_auto.worker import RunOptions, RunnerWorker
+    config.course_key = "python-10-11"
+    config.navigation_timeout_ms = 600
+    config.collection = {"settle_seconds": 0.1}
+    page.goto(config.base_url)
+    requests = []
+
+    def course(route):
+        requests.append(route.request.url)
+        route.fulfill(body='<meta charset="utf-8"><main>Загрузка</main>', content_type="text/html")
+
+    page.route(config.course_url, course)
+    worker = RunnerWorker(RunOptions(accounts=[], mode="module_collect"))
+    prompts = []
+
+    def manual(message, current):
+        assert current is page and not prompts
+        prompts.append(message)
+        page.set_content("""<details open><summary>0% Модуль 2. Списки</summary>
+            <a href="/course/task/1">Задача 2.1.1. Первая</a></details>""")
+
+    monkeypatch.setattr(worker, "ask_user", manual)
+    tasks = worker.read_module(Portal(page, config, worker.report_event), None, False)
+    assert len(prompts) == 1 and "Повторить поиск" in prompts[0]
+    assert [task.task_id for task in tasks] == ["2.1.1"]
+    assert requests == [config.course_url]
+
+
+@pytest.mark.browser
+def test_module_two_manual_read_requires_visible_links_on_selected_course(page, config):
+    config.course_key = "python-8-9"
+    config.collection = {"settle_seconds": 0.1}
+    portal = Portal(page, config)
+    links = """<a href="/course/old">Задача 1.1.1. Первая</a>
+        <a href="/course/exam">Задача промежуточной аттестации 2</a>
+        <a href="/course/new" id="new" hidden>Задача 2.1.1. Вторая</a>"""
+    page.goto(config.base_url)
+    page.set_content(links)
+    with pytest.raises(AppError, match="выбранного курса"):
+        portal.collect_tasks(manual=True)
+    page.goto(config.course_url)
+    page.set_content(links)
+    with pytest.raises(AppError, match="Раскройте тему"):
+        portal.collect_tasks(manual=True)
+    page.locator("#new").evaluate("a => a.hidden = false")
+    assert [task.task_id for task in portal.collect_tasks(manual=True)] == ["2.1.1"]

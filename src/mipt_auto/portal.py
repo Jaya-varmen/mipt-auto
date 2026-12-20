@@ -3,7 +3,7 @@ import logging
 import re
 import random
 import sys
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
@@ -37,6 +37,10 @@ ACCEPTED_TEXT = re.compile(
     r"^\s*(?:[✓✔✅]\s*)?(?:решение\s+(?:принято|прошло\s+проверку)|задача\s+решена)"
     r"(?:\s*$|[.!](?:\s|$)|\s*\n)", re.I,
 )
+
+# В карточке перед заголовком могут идти статус, процент или скрытый текст для диктора.
+MODULE_HEADING = re.compile(r"модуль[\s\u200b]*№?[\s\u200b]*(?:2|II)(?=$|[\s.:\u200b,–—-])", re.I)
+TOPIC_HEADING = re.compile(r"тема\s+(2\.\d+)(?!\d)", re.I)
 
 
 class Portal:
@@ -102,11 +106,7 @@ class Portal:
                     self.ensure_origin()
 
         if self.config.is_python_course:
-            section = one_visible(self.module_section(self.page), "Модуль 2",
-                                  timeout_ms=self.config.navigation_timeout_ms)
-            if section.get_attribute("open") is None:
-                section.locator(":scope > summary").click()
-            self.ensure_origin()
+            self.open_module()
             return
         module = self.page.get_by_text(self.config.module_title, exact=True)
         try:
@@ -126,16 +126,81 @@ class Portal:
 
     @staticmethod
     def module_section(page):
-        """Берём родителя заголовка, чтобы поиск не захватил соседнюю тему или ПА."""
-        heading = re.compile(r"^\s*модуль\s*№?\s*(?:2|II)(?=$|[\s.:,–—-])", re.I)
-        return page.locator("details > summary").filter(has_text=heading, visible=True).locator("..")
+        """Ограничиваем ссылки карточкой заголовка или её раскрываемой панелью."""
+        summary = page.locator("details > summary").filter(has_text=MODULE_HEADING, visible=True)
+        if summary.count():
+            return summary.locator("..")
+        title = page.get_by_text(MODULE_HEADING).filter(visible=True)
+        toggle = title.locator("xpath=ancestor-or-self::*[@aria-controls][1]")
+        if toggle.count() == 1:
+            panel = toggle.get_attribute("aria-controls")
+            if panel and re.fullmatch(r"[\w.:-]+", panel):
+                return page.locator(f'[id="{panel}"]')
+        # У карточек без details ищем ближайший общий блок заголовка и ссылок.
+        return title.locator(
+            "xpath=ancestor::*[self::div or self::section or self::article]"
+            "[.//a[@href][contains(., '2.')]][1]"
+        )
 
-    def collect_tasks(self, expected_ids: set[str] | None = None, *, progress_ids=frozenset()) -> list[Task]:
+    def open_module(self):
+        self.ensure_origin()
+        self.notify("phase", "Ищу заголовок модуля 2")
+        titles = self.page.get_by_text(MODULE_HEADING).filter(visible=True)
+        try:
+            titles.first.wait_for(state="visible", timeout=min(self.config.navigation_timeout_ms, 12000))
+        except PlaywrightTimeout:
+            raise AppError("На странице курса не найден заголовок «Модуль 2».") from None
+        if titles.count() != 1:
+            # В боковом меню может повторяться название основной карточки.
+            titles = self.page.locator("details > summary").filter(has_text=MODULE_HEADING, visible=True)
+            if titles.count() != 1:
+                raise AppError("На странице несколько заголовков «Модуль 2».")
+        title = titles
+        summary = title.locator("xpath=ancestor-or-self::summary[parent::details][1]")
+        if summary.count() == 1:
+            section = summary.locator("..")
+            if section.get_attribute("open") is None:
+                self.notify("phase", "Раскрываю модуль 2")
+                opened = section.and_(self.page.locator("details[open]"))
+                try:
+                    title.click(timeout=4000)
+                    opened.wait_for(state="attached", timeout=1000)
+                except PlaywrightTimeout:
+                    if section.get_attribute("open") is None:
+                        summary.press("Enter", timeout=2000)
+                    try:
+                        opened.wait_for(state="attached", timeout=1500)
+                    except PlaywrightTimeout:
+                        raise AppError("Заголовок модуля 2 найден, но карточка осталась закрытой.") from None
+        else:
+            toggle = title.locator("xpath=ancestor-or-self::*[@aria-expanded][1]")
+            expanded = toggle.get_attribute("aria-expanded") if toggle.count() == 1 else None
+            section = self.module_section(self.page)
+            if expanded == "false" or (expanded is None and not section.locator("a[href]:visible").count()):
+                self.notify("phase", "Раскрываю модуль 2")
+                title.click(timeout=4000)
+        self.ensure_origin()
+        self.notify("phase", "Читаю темы и задачи модуля 2")
+
+    def collect_tasks(self, expected_ids: set[str] | None = None, *, progress_ids=frozenset(),
+                      manual=False) -> list[Task]:
         started = time.monotonic()
         self.ensure_origin()
         settings = self.config.collection
         if self.config.is_python_course:
-            scope = one_visible(self.module_section(self.page), "Модуль 2")
+            if manual:
+                course_path = urlsplit(self.config.course_url).path.rstrip("/")
+                if not course_path or urlsplit(self.page.url).path.rstrip("/") != course_path:
+                    raise AppError("Откройте программу выбранного курса в этом же окне.")
+            section = self.module_section(self.page)
+            if manual and section.count() != 1:
+                # После ручного раскрытия допускаем другой вид карточки. Проверяем
+                # адрес курса, номер каждой задачи и принадлежность ссылки курсу.
+                scope = self.page.locator("body")
+                if not scope.locator("a[href]:visible").filter(has_text=re.compile(r"задача\s+2\.\d+\.", re.I)).count():
+                    raise AppError("Раскройте тему второго модуля, чтобы были видны ссылки на задачи.")
+            else:
+                scope = one_visible(section, "список тем модуля 2")
             rows = scope.locator("a[href]")
         else:
             scope_css = settings.get("scope_css")
@@ -153,7 +218,7 @@ class Portal:
                 self.control.check()
             if self.config.is_python_course:
                 # У части тем ссылки загружаются только после раскрытия.
-                topics = scope.locator("details > summary").filter(has_text=re.compile(r"^\s*тема\s+", re.I))
+                topics = scope.locator("details > summary").filter(has_text=TOPIC_HEADING)
                 for index, name in enumerate(topics.all_text_contents()):
                     if name in visited_topics:
                         continue
@@ -161,8 +226,9 @@ class Portal:
                     if not topic.is_visible():
                         continue
                     if topic.locator("..").get_attribute("open") is None:
-                        topic.click()
-                    topic_id = re.match(r"^\s*тема\s+(2\.\d+)\b", name, re.I)
+                        heading = topic.get_by_text(TOPIC_HEADING).filter(visible=True)
+                        (heading if heading.count() == 1 else topic).click(timeout=4000)
+                    topic_id = TOPIC_HEADING.search(name)
                     if topic_id:
                         listed_topics.add(topic_id[1])
                     visited_topics.add(name)

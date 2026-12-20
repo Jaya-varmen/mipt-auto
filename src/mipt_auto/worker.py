@@ -1,5 +1,6 @@
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+import logging
 from pathlib import Path
 import re
 import threading
@@ -122,6 +123,39 @@ class RunnerWorker(QThread):
     def course_unavailable(self, _message):
         raise AppError("Не удалось автоматически открыть модуль выбранного курса.")
 
+    def read_module(self, portal, required_ids, until_target):
+        retry = False
+        while True:
+            self.control.check()
+            try:
+                if retry:
+                    self.report_event("phase", "Читаю раскрытые темы модуля 2")
+                    return portal.collect_tasks(expected_ids=required_ids, manual=True)
+                self.report_event("phase", "Открываю программу курса")
+                portal.navigate(self.course_unavailable)
+                return portal.collect_tasks(
+                    expected_ids=required_ids,
+                    progress_ids=MANDATORY_IDS if until_target else frozenset(),
+                )
+            except Cancelled:
+                raise
+            except (AppError, PlaywrightError) as exc:
+                reason = str(exc) if isinstance(exc, AppError) else "Ошибка браузера при чтении курса."
+                logging.getLogger("mipt_auto").warning(
+                    "module_2 course=%s phase=%s error=%s reason=%s",
+                    portal.config.course_key, self.last_phase, type(exc).__name__, reason,
+                )
+                if (self.options.mode not in {"read", "module_collect"} or self.options.headless
+                        or portal.page.is_closed() or not portal.config.is_python_course):
+                    raise
+                portal.ensure_origin()
+                self.report_event("log", f"{self.last_phase}. {reason}")
+                self.ask_user(
+                    f"{reason}\nРаскройте «Модуль 2» и одну из тем в этом окне, затем нажмите «Повторить поиск».",
+                    portal.page,
+                )
+                retry = True
+
     def refresh_mandatory_progress(self, portal):
         self.report_event("phase", "Уточняю число выполненных задач перед достижением цели")
         portal.navigate(self.course_unavailable)
@@ -224,11 +258,7 @@ class RunnerWorker(QThread):
                             module_tasks = []
                             progress = None
                             try:
-                                portal.navigate(self.course_unavailable)
-                                module_tasks = portal.collect_tasks(
-                                    expected_ids=required_ids,
-                                    progress_ids=MANDATORY_IDS if until_target else frozenset(),
-                                )
+                                module_tasks = self.read_module(portal, required_ids, until_target)
                             except Cancelled:
                                 raise
                             except (AppError, PlaywrightError):
