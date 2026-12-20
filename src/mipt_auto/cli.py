@@ -51,9 +51,9 @@ def run_demo(args, store):
             print_tasks(tasks)
             store.save_tasks(config.course_key, tasks)
             capture_structure(page, config, args.data_dir / "structure.demo.json")
-            task = next(t for t in tasks if t.task_id == "1.1.1")
+            task = next(t for t in tasks if t.task_id == "2.1.1")
             portal.open_task(task)
-            solution = Solution("demo", "1.1.1", "Приветствие стенда", "print('Привет, стенд!')\n")
+            solution = Solution("demo", "2.1.1", "Приветствие стенда", "print('Привет, стенд!')\n")
             print("\nЛокальная демонстрация: отправляется встроенный пример стенда.")
             result = portal.execute_one(task, solution, store, lambda *_: True)
             print(RESULT_LABELS[result.value])
@@ -86,7 +86,7 @@ def run_live(args, store):
         store.save_tasks(config.course_key, tasks)
         private_json(args.data_dir / "tasks.json", [{"task_id": t.task_id, "title": t.title, "status": t.status} for t in tasks])
         print_tasks(tasks)
-        if not config.collection.get("scope_css"):
+        if not config.is_python_course and not config.collection.get("scope_css"):
             print("Контейнер модуля ещё не настроен: показаны видимые ссылки задач всей страницы.")
         if args.command == "navigate":
             prompt("Список сохранён. Enter — закрыть сессию: ")

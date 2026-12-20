@@ -57,7 +57,7 @@ class Config:
     course_url: str = ""
     course_key: str = "python-10-11"
     course_title: str = "Программирование на Python для 10–11 классов (очно)"
-    module_title: str = "Модуль 1. Базовый Python в формате ЕГЭ"
+    module_title: str = "Модуль 2"
     browser_channel: str = ""
     timeout_ms: int = 10000
     navigation_timeout_ms: int = 30000
@@ -66,6 +66,10 @@ class Config:
     result_timeout_ms: int = 45000
     collection: dict = field(default_factory=dict)
     execution: dict = field(default_factory=dict)
+
+    @property
+    def is_python_course(self) -> bool:
+        return self.course_key in {"python-8-9", "python-10-11"}
 
     @property
     def portal_origin(self) -> str:
@@ -135,6 +139,10 @@ def load_config(path: Path) -> Config:
             raise AppError("Конфигурация должна быть JSON-объектом.")
         config = Config(**raw)
         config.validate()
+        if config.is_python_course:
+            # При обновлении локальные профили macOS и Windows сохраняют старые селекторы.
+            config.module_title = "Модуль 2"
+            config.collection.pop("scope_css", None)
         return config
     except (OSError, ValueError, TypeError) as exc:
         raise AppError("Не удалось прочитать конфигурацию. Проверьте JSON и типы полей.") from exc

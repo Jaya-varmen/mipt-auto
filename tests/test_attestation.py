@@ -42,7 +42,8 @@ def test_legacy_attestation_duplicates_migrate_to_unique_variants(tmp_path):
     ]}), encoding="utf-8")
     original = path.read_bytes()
 
-    bank = ConditionBank.for_course(tmp_path, "python-8-9")
+    bank = ConditionBank(path)
+    bank.path = attestation_bank_path(tmp_path, "python-8-9")
     assert len(bank.records) == 1
     assert len(bank.seen) == 2
     assert bank.has("python-8-9", "account-a", 1)
@@ -65,7 +66,7 @@ def test_condition_bank_preserves_corrupt_file(tmp_path):
     assert path.read_text(encoding="utf-8") == "broken"
 
 
-def test_attestation_banks_split_legacy_and_keep_account_variants(tmp_path):
+def test_attestation_module_two_ignores_legacy_and_keeps_courses_separate(tmp_path):
     legacy_path = tmp_path / "attestation-conditions.json"
     legacy = ConditionBank(legacy_path)
     legacy.add("python-8-9", "account-a", 1, "Задача 1", "Условие варианта A.")
@@ -77,9 +78,9 @@ def test_attestation_banks_split_legacy_and_keep_account_variants(tmp_path):
     older = ConditionBank.for_course(tmp_path, "python-10-11")
     assert younger.path == attestation_bank_path(tmp_path, "python-8-9")
     assert older.path == attestation_bank_path(tmp_path, "python-10-11")
-    assert len(younger.records) == 2
-    assert younger.unique_count("python-8-9") == 2
-    assert older.unique_count("python-10-11") == 1
+    assert len(younger.records) == 0
+    assert younger.unique_count("python-8-9") == 0
+    assert older.unique_count("python-10-11") == 0
     assert legacy_path.read_bytes() == original
 
     younger.add("python-8-9", "account-c", 1, "Задача 1", "Условие варианта C.")
@@ -96,7 +97,8 @@ def test_collector_skips_tests_and_reads_statement_without_submitting(page, conf
         '<span>обязательно</span></a>' for i in range(1, 9)
     )
     course = (
-        '<meta charset="utf-8"><details><summary>Промежуточная аттестация по модулю 1</summary><div>'
+        '<meta charset="utf-8"><details><summary>Промежуточная аттестация по модулю 1</summary></details>'
+        '<details><summary>Промежуточная аттестация по модулю 2</summary><div>'
         '<a href="/assessment-test/1">Тест промежуточной аттестации 1</a>'
         '<a href="/assessment-test/2">Тест промежуточной аттестации 2</a>'
         f'{links}</div></details>'

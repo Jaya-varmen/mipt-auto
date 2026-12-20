@@ -28,7 +28,7 @@ class Task:
 
 
 MANDATORY_LESSONS = {
-    f"1.{topic}": frozenset(f"1.{topic}.{number}" for number in range(1, 16))
+    f"2.{topic}": frozenset(f"2.{topic}.{number}" for number in range(1, 16))
     for topic in range(1, 7)
 }
 MANDATORY_IDS = frozenset().union(*MANDATORY_LESSONS.values())
@@ -100,6 +100,14 @@ class SolutionLibrary:
     @classmethod
     def from_file(cls, path):
         return cls(_read_solutions(path))
+
+    @classmethod
+    def for_module(cls, path, course_key):
+        entries = [item for item in _read_solutions(path)
+                   if item.course_key == course_key and item.task_id.startswith("2.")]
+        if not entries:
+            raise TaskUnavailable("Выберите JSON с решениями второго модуля для этого курса.")
+        return cls(entries)
 
     def find(self, course_key, task):
         solution = self.entries.get((course_key, task.task_id))

@@ -21,7 +21,7 @@ def prepare(page, config):
 
 def test_navigation_and_statuses(page, config):
     portal, tasks = prepare(page, config)
-    assert [(t.task_id, t.status) for t in tasks] == [("1.1.1", "not_started"), ("1.1.2", "completed"), ("1.1.3", "not_started")]
+    assert [(t.task_id, t.status) for t in tasks] == [("2.1.1", "not_started"), ("2.1.2", "completed"), ("2.1.3", "not_started")]
     portal.navigate(lambda _: None)
     assert len(portal.collect_tasks()) == 3
     config.collection["statuses"] = {}
@@ -31,16 +31,16 @@ def test_navigation_and_statuses(page, config):
 def test_collection_waits_for_late_tasks_inside_collapsed_topic(page, config):
     page.goto(config.base_url)
     page.set_content('''<div id="tasks">
-      <div class="task"><a href="/task/one">Задача 1.5.15. Предыдущая</a>
+      <div class="task"><a href="/task/one">Задача 2.5.15. Предыдущая</a>
         <span data-status="not_started"></span></div>
-      <details><summary>Тема 1.6</summary><div id="late"></div></details>
+      <details><summary>Тема 2.6</summary><div id="late"></div></details>
     </div><script>
       setTimeout(() => document.getElementById('late').innerHTML =
-        '<div class="task"><a href="/task/late">Задача 1.6.15. Последняя</a>' +
+        '<div class="task"><a href="/task/late">Задача 2.6.15. Последняя</a>' +
         '<span data-status="not_started"></span></div>', 500);
     </script>''')
-    tasks = Portal(page, config).collect_tasks(expected_ids={"1.6.15"})
-    assert [task.task_id for task in tasks] == ["1.5.15", "1.6.15"]
+    tasks = Portal(page, config).collect_tasks(expected_ids={"2.6.15"})
+    assert [task.task_id for task in tasks] == ["2.5.15", "2.6.15"]
     assert tasks[-1].status == "not_started"
 
 
@@ -157,14 +157,14 @@ def test_execution_never_submits_persistently_truncated_code(page, config, tmp_p
 
 def test_accepted_result_in_shadow_component(page, config):
     page.goto(config.base_url)
-    page.set_content('''<h2 class="title_course">Задача 1.1.5. Псевдоним участника</h2>
+    page.set_content('''<h2 class="title_course">Задача 2.1.5. Псевдоним участника</h2>
         <web-component-trenajer></web-component-trenajer>
         <script>
           document.querySelector('web-component-trenajer').attachShadow({mode:'open'}).innerHTML =
             '<div role="status">Решение принято</div>';
         </script>''')
     config.execution["task_heading"] = {"css": "h2.title_course"}
-    task = Task("1.1.5", "Псевдоним участника", page.url, "not_started")
+    task = Task("2.1.5", "Псевдоним участника", page.url, "not_started")
     assert Portal(page, config).wait_result(task) == Result.ACCEPTED
 
 
@@ -221,7 +221,7 @@ def test_wrong_task_and_stale_result_stop_submission(page, config, tmp_path):
 
 def test_duplicate_task_id_is_not_silently_selected(page, config):
     portal, _ = prepare(page, config)
-    page.locator("#tasks").evaluate("e => e.insertAdjacentHTML('beforeend', '<div class=task><a href=/task/other>Задача 1.1.1. Другая задача</a></div>')")
+    page.locator("#tasks").evaluate("e => e.insertAdjacentHTML('beforeend', '<div class=task><a href=/task/other>Задача 2.1.1. Другая задача</a></div>')")
     with pytest.raises(AppError, match="разных задач"):
         portal.collect_tasks()
 
@@ -260,7 +260,7 @@ def test_course_completion_confirms_only_submitted_task_after_timeout(page, conf
     page.goto(task.url + "?result=timeout")
     # В списке уже выполнена другая задача. У нашей галочка появляется позже.
     overview = f"""<div id="tasks">
-        <div class="task"><a href="/task/1.1.2">Другая</a><i data-status="completed"></i></div>
+        <div class="task"><a href="/task/2.1.2">Другая</a><i data-status="completed"></i></div>
         <div class="task"><a href="{task.url}">Текущая</a><i id="state"></i></div></div>
         <script>setTimeout(() => state.dataset.status = 'completed', 600)</script>"""
     page.context.route(config.course_url, lambda route: route.fulfill(body=overview, content_type="text/html"))

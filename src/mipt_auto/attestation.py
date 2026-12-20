@@ -19,11 +19,11 @@ from .portal import one_visible
 from .storage import prepare_data_dir, private_json
 
 
-ASSESSMENT_TITLE = "Промежуточная аттестация по модулю 1"
+ASSESSMENT_TITLE = re.compile(r"^\s*промежуточная\s+аттестация\s+по\s+модулю\s*№?\s*(?:2|II)\b", re.I)
 TASK_TITLE = re.compile(r"Задача промежуточной аттестации\s+([1-8])\b", re.I)
 ATTESTATION_BANK_NAMES = {
-    "python-10-11": "attestation-conditions-10-11.json",
-    "python-8-9": "attestation-conditions-8-9.json",
+    "python-10-11": "attestation-2-conditions-10-11.json",
+    "python-8-9": "attestation-2-conditions-8-9.json",
 }
 
 
@@ -63,20 +63,7 @@ class ConditionBank:
 
     @classmethod
     def for_course(cls, data_dir: Path, course_key: str) -> "ConditionBank":
-        path = attestation_bank_path(data_dir, course_key)
-        if path.exists():
-            return cls(path)
-        legacy = cls(Path(data_dir) / "attestation-conditions.json")
-        bank = cls(path)
-        bank.records = [record.copy() for record in legacy.records
-                        if record["course_key"] == course_key]
-        bank.seen = [item.copy() for item in legacy.seen
-                     if item["course_key"] == course_key]
-        try:
-            bank._save()
-        except OSError:
-            raise AppError("Не удалось создать базу аттестации курса; исходный файл сохранён.") from None
-        return bank
+        return cls(attestation_bank_path(data_dir, course_key))
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -182,13 +169,9 @@ class AttestationCollector:
         if self.page.url.rstrip("/") != self.config.course_url.rstrip("/"):
             self.portal.go(self.config.course_url)
         self.portal.ensure_origin()
-        section = self.page.locator(
-            f'details:has(> summary:has-text("{ASSESSMENT_TITLE}"))'
-        ).filter(visible=True)
-        section = one_visible(section, "раздел промежуточной аттестации", timeout_ms=30000)
-        summary = section.locator(":scope > summary")
-        if summary.count() != 1:
-            raise AppError("Не найден заголовок раздела аттестации.")
+        summary = one_visible(self.page.locator("details > summary").filter(has_text=ASSESSMENT_TITLE),
+                              "Промежуточная аттестация по модулю 2", timeout_ms=30000)
+        section = summary.locator("..")
         if section.get_attribute("open") is None:
             summary.click()
         try:

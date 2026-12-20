@@ -30,7 +30,8 @@ def test_gui_selects_only_checked_accounts(app, tmp_path):
         second = store.upsert_account("two@example.test")
     window = MainWindow(project_dir=tmp_path)
     try:
-        assert window.mode.currentData() == "execute"
+        assert window.mode.currentData() == "module_collect"
+        window.mode.setCurrentIndex(window.mode.findData("execute"))
         assert window.selected_course() == "10-11"
         window.course_buttons["8-9"].click()
         assert window.config_path == tmp_path / "config" / "edu-8-9.json"
@@ -58,16 +59,17 @@ def test_gui_selects_only_checked_accounts(app, tmp_path):
 def test_gui_selects_bundled_solutions_by_course_and_keeps_custom_choice(app, tmp_path, monkeypatch):
     window = MainWindow(project_dir=tmp_path)
     try:
+        window.mode.setCurrentIndex(window.mode.findData("execute"))
         assert window.solutions_path == bundled_solution_path("10-11")
-        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
-        assert "#166534" in window.solution_label.styleSheet()
+        assert "второго модуля" in window.solution_label.text()
+        assert "#991B1B" in window.solution_label.styleSheet()
         assert window.builtin_button.isHidden()
         window.course_buttons["8-9"].click()
         assert window.solutions_path == bundled_solution_path("8-9")
-        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
+        assert "второго модуля" in window.solution_label.text()
 
         custom = tmp_path / "own.json"
-        custom.write_text('[{"course_key":"python-8-9","task_id":"1.1.1",'
+        custom.write_text('[{"course_key":"python-8-9","task_id":"2.1.1",'
                           '"title":"Пример","code":"print(1)"}]', encoding="utf-8")
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(custom), ""))
         window.choose_solutions()
@@ -85,7 +87,7 @@ def test_gui_selects_bundled_solutions_by_course_and_keeps_custom_choice(app, tm
         assert "#991B1B" in window.solution_label.styleSheet()
         window.use_bundled_solutions()
         assert window.solutions_path == bundled_solution_path("8-9")
-        assert window.solution_label.text().startswith("✓ Встроенная база · 90")
+        assert "второго модуля" in window.solution_label.text()
         assert window.builtin_button.isHidden()
     finally:
         window.close()
@@ -161,7 +163,7 @@ def test_gui_has_separate_attestation_collection_mode(app, tmp_path):
         assert "Номер задачи" in window.task_id_label.text()
         assert not window.task_id_input.isHidden()
         assert window.explanation.isHidden()
-        assert "attestation-conditions-10-11.json" in window.solution_label.text()
+        assert "attestation-2-conditions-10-11.json" in window.solution_label.text()
     finally:
         window.close()
 
@@ -175,7 +177,11 @@ def test_gui_has_module_collection_mode(app, tmp_path):
         assert window.builtin_button.isHidden()
         assert "весь модуль" in window.task_id_label.text()
         assert window.explanation.isHidden()
-        assert "module-conditions-10-11.json" in window.solution_label.text()
+        assert "module-2-conditions-10-11.json" in window.solution_label.text()
+        assert window.delay_fields.isHidden()
+        assert "2.1.5" in window.task_id_input.placeholderText()
+        window.course_buttons["8-9"].click()
+        assert "module-2-conditions-8-9.json" in window.solution_label.text()
     finally:
         window.close()
 
@@ -183,6 +189,7 @@ def test_gui_has_module_collection_mode(app, tmp_path):
 def test_settings_controls_keep_their_height_in_small_window(app, tmp_path):
     window = MainWindow(project_dir=tmp_path)
     try:
+        window.mode.setCurrentIndex(window.mode.findData("execute"))
         window.resize(1000, 760)
         window.show()
         app.processEvents()

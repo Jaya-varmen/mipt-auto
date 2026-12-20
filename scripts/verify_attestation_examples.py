@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-source = json.loads((ROOT / "data/attestation-conditions-8-9.json").read_text(encoding="utf-8"))
+source = json.loads((ROOT / "data/attestation-2-conditions-8-9.json").read_text(encoding="utf-8"))
 bundle = json.loads((ROOT / "src/mipt_auto/resources/attestation-solutions-8-9.json").read_text(encoding="utf-8"))
 solutions = {(r["task_number"], r["fingerprint"]): r for r in bundle["solutions"]}
 pattern = re.compile(r"Пример \d+\n\nВвод:\n\n(.*?)\n\nВывод:\n\n(.*?)(?=\nПример \d+\n|\Z)", re.S)

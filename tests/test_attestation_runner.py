@@ -9,13 +9,14 @@ from mipt_auto.errors import EditorMismatch
 from mipt_auto.models import Result, Task
 
 
-def test_bundled_attestation_solutions_are_valid_and_complete(tmp_path):
+def test_attestation_template_uses_only_module_two(tmp_path):
     bank = ConditionBank.for_course(tmp_path, "python-8-9")
+    assert not AttestationSolutions.ensure_template(tmp_path, "python-8-9", bank).entries
+    bank.add("python-8-9", "a", 1, "Задача 1", "Условие второго модуля.")
     library = AttestationSolutions.ensure_template(tmp_path, "python-8-9", bank)
-    assert len(library.entries) == 70
-    assert library.ready_count() == 70
-    for entry in library.entries.values():
-        compile(entry["code"], "attestation-solution", "exec")
+    assert library.path.name == "attestation-2-solutions-8-9.json"
+    assert len(library.entries) == 1
+    assert library.ready_count() == 0
 
 
 def test_attestation_stops_at_30_points_and_saves_unknown_once(tmp_path):

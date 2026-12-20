@@ -8,6 +8,11 @@ import uuid
 from .models import Task
 
 
+def progress_key(course_key: str) -> str:
+    # Номера задач аттестации совпадают у разных модулей.
+    return f"{course_key}:module-2" if course_key in {"python-8-9", "python-10-11"} else course_key
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -90,7 +95,7 @@ class Store:
         records = [{"task_id": t.task_id, "title": t.title, "status": t.status} for t in tasks]
         with self.db:
             self.db.execute("INSERT INTO snapshots (id, course_key, created_at, tasks_json, account_id) VALUES (?, ?, ?, ?, ?)",
-                            (snapshot_id, course_key, now(), json.dumps(records, ensure_ascii=False), self.account_id))
+                            (snapshot_id, progress_key(course_key), now(), json.dumps(records, ensure_ascii=False), self.account_id))
         return snapshot_id
 
     def begin_run(self, course_key: str, task_id: str) -> str:
@@ -98,7 +103,7 @@ class Store:
         stamp = now()
         with self.db:
             self.db.execute("INSERT INTO runs (id, course_key, task_id, state, started_at, updated_at, account_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (run_id, course_key, task_id, "prepared", stamp, stamp, self.account_id))
+                            (run_id, progress_key(course_key), task_id, "prepared", stamp, stamp, self.account_id))
         return run_id
 
     def transition(self, run_id: str, state: str) -> None:
@@ -111,7 +116,7 @@ class Store:
         row = self.db.execute(
             """SELECT 1 FROM runs WHERE course_key = ? AND task_id = ?
                AND state = 'accepted' AND account_id IS ? LIMIT 1""",
-            (course_key, task_id, self.account_id),
+            (progress_key(course_key), task_id, self.account_id),
         ).fetchone()
         return row is not None
 

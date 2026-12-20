@@ -1,5 +1,4 @@
 """Полная отправка через настоящий Monaco с недоступной извне моделью."""
-import json
 import mimetypes
 import os
 from pathlib import Path
@@ -94,35 +93,38 @@ def run_editor_task(page, config, store, solution, drop_count=0):
     assert solution.code.splitlines()[0] in page.evaluate("window.firstLines")
 
 
-def solutions(course):
-    path = Path(__file__).parents[1] / f"src/mipt_auto/resources/solutions-{course}.json"
-    return {row["task_id"]: Solution(**row) for row in json.loads(path.read_text(encoding="utf-8"))}
+def editor_sample(course, task_id):
+    # Проверка ввода независима от наличия решений учебного модуля.
+    if task_id == "2.6.15":
+        code = "for i in range(3):\n    if i:\n        print(i)\n    else:\n        print('начало')\n" * 4
+    else:
+        code = "value = input().strip()\nprint(value)\n"
+    return Solution(f"python-{course}", task_id, "Тест редактора", code)
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("drop_count", [1, 2])
-def test_windows_editor_recovers_lost_input_for_119(editor_session, config, tmp_path, drop_count):
+def test_windows_editor_recovers_lost_input_for_219(editor_session, config, tmp_path, drop_count):
     with Store(tmp_path) as store:
-        run_editor_task(editor_session, config, store, solutions("10-11")["1.1.9"], drop_count)
+        run_editor_task(editor_session, config, store, editor_sample("10-11", "2.1.9"), drop_count)
 
 
 @pytest.mark.browser
 def test_windows_editor_first_four_without_shared_clipboard(editor_session, config, tmp_path):
-    library = solutions("8-9")
     with Store(tmp_path) as store:
-        for task_id in ("1.1.1", "1.1.2", "1.1.3", "1.1.4"):
-            run_editor_task(editor_session, config, store, library[task_id])
+        for task_id in ("2.1.1", "2.1.2", "2.1.3", "2.1.4"):
+            run_editor_task(editor_session, config, store, editor_sample("8-9", task_id))
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("course", ["8-9", "10-11"])
 def test_windows_editor_last_task_submits_line_by_line(editor_session, config, tmp_path, course):
     with Store(tmp_path) as store:
-        run_editor_task(editor_session, config, store, solutions(course)["1.6.15"])
+        run_editor_task(editor_session, config, store, editor_sample(course, "2.6.15"))
 
 
 @pytest.mark.browser
 def test_windows_editor_preserves_tabs_blank_lines_and_long_strings(editor_session, config, tmp_path):
     code = "for i in range(2):\n\tprint('" + "x" * 170 + "')\n\nprint('готово')\n"
     with Store(tmp_path) as store:
-        run_editor_task(editor_session, config, store, Solution("demo", "1.1.1", "Отступы", code))
+        run_editor_task(editor_session, config, store, Solution("demo", "2.1.1", "Отступы", code))

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from .accounts import AccountInput, CredentialVault, import_accounts, normalize_email, read_accounts_csv
 from .attestation import ConditionBank, attestation_bank_path
 from .attestation_solutions import AttestationSolutions, solution_path, unknown_path
-from .module_conditions import ModuleConditionBank, module_bank_path
+from .module_conditions import ModuleConditionBank
 from .control import TimingPolicy
 from .course_profiles import COURSES, bundled_solution_path, course_config_path
 from .errors import AppError, TaskUnavailable
@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
         titles.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         title = QLabel(f"MIPT Auto · {__version__}")
         title.setObjectName("title")
-        subtitle = QLabel("Аккаунты, задачи и контроль выполнения")
+        subtitle = QLabel("Модуль 2 · Программирование на Python")
         subtitle.setObjectName("subtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -246,9 +246,9 @@ class MainWindow(QMainWindow):
         form.addLayout(courses)
         form.addWidget(QLabel("Режим"))
         self.mode = QComboBox()
-        self.mode.addItem("edu.mipt.ru · выполнение очереди", "execute")
-        self.mode.addItem("edu.mipt.ru · просмотр задач", "read")
-        self.mode.addItem("edu.mipt.ru · собрать условия задач модуля", "module_collect")
+        self.mode.addItem("Собрать условия задач модуля 2", "module_collect")
+        self.mode.addItem("Просмотр задач модуля 2", "read")
+        self.mode.addItem("Выполнение очереди модуля 2", "execute")
         self.mode.addItem("edu.mipt.ru · собрать условия аттестации", "attestation_collect")
         self.mode.addItem("edu.mipt.ru · пройти аттестацию", "attestation_run")
         self.mode.addItem("edu.mipt.ru · тест одной задачи", "single")
@@ -261,10 +261,13 @@ class MainWindow(QMainWindow):
         form.addWidget(self.until_target)
         self.task_id_label = QLabel("ID задачи для теста")
         self.task_id_input = QLineEdit()
-        self.task_id_input.setPlaceholderText("Например, 1.1.5")
+        self.task_id_input.setPlaceholderText("Например, 2.1.5")
         form.addWidget(self.task_id_label)
         form.addWidget(self.task_id_input)
-        form.addWidget(QLabel("Пауза перед вводом кода после начала попытки"))
+        self.delay_fields = QWidget()
+        delay_form = QVBoxLayout(self.delay_fields)
+        delay_form.setContentsMargins(0, 0, 0, 0)
+        delay_form.addWidget(QLabel("Пауза перед вводом кода после начала попытки"))
         delays = QHBoxLayout()
         self.delay_min, self.delay_max = QDoubleSpinBox(), QDoubleSpinBox()
         for spin, initial in ((self.delay_min, 1), (self.delay_max, 4)):
@@ -278,8 +281,9 @@ class MainWindow(QMainWindow):
         delays.addWidget(self.delay_min)
         delays.addWidget(QLabel("до"))
         delays.addWidget(self.delay_max)
-        form.addLayout(delays)
-        form.addWidget(QLabel("После ввода кода: случайная пауза 3–6 с до отправки"))
+        delay_form.addLayout(delays)
+        delay_form.addWidget(QLabel("После ввода кода пауза 3–6 с до отправки"))
+        form.addWidget(self.delay_fields)
         self.fast_demo = QCheckBox("Демо без ожидания")
         form.addWidget(self.fast_demo)
         self.solution_label = QLabel()
@@ -411,7 +415,7 @@ class MainWindow(QMainWindow):
         try:
             settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
             self.selected_ids = set(settings.get("selected_ids", []))
-            overrides = settings.get("solution_overrides", {})
+            overrides = settings.get("module_2_solution_overrides", {})
             if isinstance(overrides, dict):
                 self.solution_overrides = {key: value for key, value in overrides.items()
                                            if key in COURSES and isinstance(value, str) and value}
@@ -429,7 +433,7 @@ class MainWindow(QMainWindow):
         value = {"until_target": self.until_target.isChecked(), "selected_ids": list(self.selected_ids), "course": self.selected_course(),
                  "min_minutes": self.delay_min.value(),
                  "max_minutes": self.delay_max.value(),
-                 "solution_overrides": self.solution_overrides}
+                 "module_2_solution_overrides": self.solution_overrides}
         try:
             self.settings_path.touch(mode=0o600, exist_ok=True)
             self.settings_path.chmod(0o600)
@@ -481,23 +485,25 @@ class MainWindow(QMainWindow):
         self.refresh_accounts()
         self.update_solution_label()
         mode = self.mode.currentData()
+        self.task_id_input.clear()
+        self.delay_fields.setVisible(mode in {"execute", "single", "attestation_run", "demo"})
         self.until_target.setVisible(mode == "execute")
         self.task_id_label.setVisible(mode in {"single", "attestation_collect", "module_collect"})
         self.task_id_input.setVisible(mode in {"single", "attestation_collect", "module_collect"})
         self.task_id_label.setText("Номер задачи для проверки (1–8; пусто — все)"
                                    if mode == "attestation_collect" else
-                                   "ID задачи для проверки (пусто — весь модуль)"
+                                   "ID задачи (пусто — весь модуль)"
                                    if mode == "module_collect" else "ID задачи для теста")
         self.task_id_input.setPlaceholderText("Например, 5" if mode == "attestation_collect"
-                                               else "Например, 1.1.5")
-        self.solutions_button.setVisible(mode not in {"attestation_collect", "module_collect", "attestation_run"})
-        self.builtin_button.setVisible(mode not in {"attestation_collect", "module_collect", "attestation_run"}
+                                               else "Например, 2.1.5")
+        self.solutions_button.setVisible(mode in {"execute", "single"})
+        self.builtin_button.setVisible(mode in {"execute", "single"}
                                        and self.selected_course() in self.solution_overrides)
-        self.explanation.setVisible(mode not in {"attestation_collect", "module_collect"})
-        if mode == "attestation_collect":
+        self.explanation.setVisible(mode not in {"attestation_collect", "module_collect", "read"})
+        if mode in {"attestation_collect", "module_collect"}:
             self.countdown_note.setText("сбор условий")
-        elif mode == "module_collect":
-            self.countdown_note.setText("сбор условий")
+        elif mode == "read":
+            self.countdown_note.setText("просмотр")
         elif mode == "attestation_run":
             self.explanation.setText("После 30 подтверждённых баллов задачи этого аккаунта прекращаются. "
                                      "Условия без решения сохраняются отдельно и пропускаются.")
@@ -604,6 +610,9 @@ class MainWindow(QMainWindow):
         self.solution_label.setText(message)
 
     def update_solution_label(self):
+        if self.mode.currentData() == "read":
+            self.set_solution_status("Модуль 2 · просмотр списка без открытия задач", "neutral")
+            return
         if self.mode.currentData() == "demo":
             self.set_solution_status("Демо: две задачи.", "neutral")
             return
@@ -623,8 +632,8 @@ class MainWindow(QMainWindow):
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
                 bank = ModuleConditionBank.for_course(self.data_dir, course_key)
                 self.set_solution_status(
-                    f"Собрано задач для выбранного курса: {bank.task_count(course_key)}. "
-                    f"База: data/{module_bank_path(self.data_dir, course_key).name}.", "neutral"
+                    f"Собрано условий: {bank.task_count(course_key)}\n"
+                    f"data/{bank.path.name}", "neutral"
                 )
             except AppError as exc:
                 self.set_solution_status(str(exc), "error")
@@ -646,12 +655,9 @@ class MainWindow(QMainWindow):
         source = (f"Свой JSON: {self.solutions_path.name}"
                   if self.selected_course() in self.solution_overrides else "Встроенная база")
         try:
-            library = SolutionLibrary.from_file(self.solutions_path)
             course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
-            available = sum(key[0] == course_key for key in library.entries)
-            if not available:
-                raise TaskUnavailable("В файле нет решений для выбранного курса.")
-            self.set_solution_status(f"✓ {source} · {available} решений", "ok")
+            library = SolutionLibrary.for_module(self.solutions_path, course_key)
+            self.set_solution_status(f"✓ {source} · {len(library.entries)} решений", "ok")
         except AppError as exc:
             self.set_solution_status(f"✗ {source} · {exc}", "error")
 
@@ -675,10 +681,8 @@ class MainWindow(QMainWindow):
             return
         if mode in {"execute", "single"}:
             try:
-                library = SolutionLibrary.from_file(self.solutions_path)
                 course_key = "python-8-9" if self.selected_course() == "8-9" else "python-10-11"
-                if not any(key[0] == course_key for key in library.entries):
-                    raise TaskUnavailable("В выбранном JSON нет решений для этого курса.")
+                SolutionLibrary.for_module(self.solutions_path, course_key)
             except AppError as exc:
                 self.update_solution_label()
                 self.show_error(str(exc))
@@ -699,15 +703,15 @@ class MainWindow(QMainWindow):
                 self.show_error("Для теста одной задачи отметьте ровно один аккаунт.")
                 return
             if not self.task_id_input.text().strip():
-                self.show_error("Укажите ID задачи, например 1.1.5.")
+                self.show_error("Укажите ID задачи, например 2.1.5.")
                 return
         if mode == "attestation_collect" and self.task_id_input.text().strip() not in {
                 "", *(str(number) for number in range(1, 9))}:
             self.show_error("Для проверки укажите номер задачи от 1 до 8 или оставьте поле пустым.")
             return
-        if mode == "module_collect" and self.task_id_input.text().strip() and not re.fullmatch(
-                r"\d+(?:\.\d+){2,}", self.task_id_input.text().strip()):
-            self.show_error("Укажите ID задачи вида 1.1.5 или оставьте поле пустым.")
+        if mode in {"module_collect", "single"} and self.task_id_input.text().strip() and not re.fullmatch(
+                r"2(?:\.\d+){2,}", self.task_id_input.text().strip()):
+            self.show_error("Укажите ID задачи второго модуля, например 2.1.5.")
             return
         self.save_settings()
         self.current_task = None

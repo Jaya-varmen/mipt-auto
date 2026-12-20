@@ -12,7 +12,7 @@ def solution_path(data_dir: Path, course_key: str) -> Path:
     suffix = {"python-8-9": "8-9", "python-10-11": "10-11"}.get(course_key)
     if suffix is None:
         raise AppError("Неизвестный курс для решений аттестации.")
-    return Path(data_dir) / f"attestation-solutions-{suffix}.json"
+    return Path(data_dir) / f"attestation-2-solutions-{suffix}.json"
 
 
 def unknown_path(data_dir: Path, course_key: str) -> Path:
@@ -48,8 +48,9 @@ class AttestationSolutions:
         suffix = "8-9" if course_key == "python-8-9" else "10-11"
         bundled_path = Path(__file__).resolve().parent / "resources" / f"attestation-solutions-{suffix}.json"
         bundled = cls(bundled_path, course_key) if bundled_path.exists() else None
-        if not path.exists():
-            if bundled is not None:
+        local = cls(path, course_key) if path.exists() else None
+        if local is None or not local.entries:
+            if bundled is not None and bundled.entries:
                 return bundled
             records = sorted((r for r in bank.records if r["course_key"] == course_key),
                              key=lambda r: (r["task_number"], r["fingerprint"]))
@@ -58,7 +59,7 @@ class AttestationSolutions:
                                                "fingerprint": r["fingerprint"],
                                                "condition": r["condition"], "code": ""}
                                               for r in records]})
-        local = cls(path, course_key)
+            local = cls(path, course_key)
         if bundled is not None:
             for key, entry in bundled.entries.items():
                 if key not in local.entries or not local.entries[key]["code"].strip():

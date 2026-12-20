@@ -62,9 +62,9 @@ def test_release_check_retries_temporary_network_error(monkeypatch, tmp_path):
     import mipt_auto.updater as updater
 
     name = "mipt-auto-macos-arm64.zip"
-    payload = {"tag_name": "v0.4.1", "draft": False, "prerelease": False,
+    payload = {"tag_name": "v0.5.1", "draft": False, "prerelease": False,
                "assets": [{"name": name,
-                           "browser_download_url": "https://github.com/example/project/releases/download/v0.4.1/" + name,
+                           "browser_download_url": "https://github.com/example/project/releases/download/v0.5.1/" + name,
                            "digest": "sha256:" + "a" * 64}]}
     calls = []
 
@@ -78,14 +78,14 @@ def test_release_check_retries_temporary_network_error(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "urlopen", fake_urlopen)
     monkeypatch.setattr(updater, "asset_name", lambda: name)
     monkeypatch.setattr(updater.time, "sleep", lambda _seconds: None)
-    assert check_latest_release(tmp_path).version == "0.4.1"
+    assert check_latest_release(tmp_path).version == "0.5.1"
     assert calls == [15, 15]
 
 
 def test_release_archive_preserves_local_data_and_rejects_secrets(tmp_path):
     output = tmp_path / "dist"
     subprocess.run([sys.executable, str(ROOT / "scripts" / "build_release.py"), "--output", str(output),
-                    "--tag", "v0.4.0"], check=True, capture_output=True)
+                    "--tag", "v0.5.0"], check=True, capture_output=True)
     archive = output / "mipt-auto-macos-arm64.zip"
     with ZipFile(archive) as bundle:
         assert "config/edu-8-9.json" in bundle.namelist()
@@ -101,14 +101,14 @@ def test_release_archive_preserves_local_data_and_rejects_secrets(tmp_path):
     (project / "config.local.json").write_text(json.dumps({"course_key": "private"}), encoding="utf-8")
     (project / "data").mkdir()
     (project / "data" / "progress.sqlite3").write_bytes(b"history")
-    install_archive(project, archive, expected_version="0.4.0", run_pip=False)
+    install_archive(project, archive, expected_version="0.5.0", run_pip=False)
     assert (project / "accounts.csv").read_text(encoding="utf-8").endswith("secret\n")
     assert (project / "solutions.local.json").read_text(encoding="utf-8") == "[]"
     assert json.loads((project / "config.local.json").read_text(encoding="utf-8"))["course_key"] == "private"
     assert (project / "data" / "progress.sqlite3").read_bytes() == b"history"
     assert (project / "src" / "mipt_auto" / "resources" / "solutions-10-11.json").is_file()
     with pytest.raises(AppError):
-        install_archive(project, archive, expected_version="0.4.1", run_pip=False)
+        install_archive(project, archive, expected_version="0.5.1", run_pip=False)
     bad = tmp_path / "bad.zip"
     with ZipFile(bad, "w") as bundle:
         bundle.writestr("accounts.csv", "email,password\n")
@@ -139,3 +139,33 @@ def test_release_builds_when_repository_has_no_readme(tmp_path, monkeypatch):
     with ZipFile(archives[0]) as bundle:
         assert "README.md" not in bundle.namelist()
         assert "src/mipt_auto/__init__.py" in bundle.namelist()
+
+
+def test_windows_module_two_upgrade_preserves_local_profiles_and_banks(tmp_path):
+    from mipt_auto.config import load_config
+    from mipt_auto.module_conditions import ModuleConditionBank
+    from mipt_auto.windows_setup import create_windows_config, create_windows_8_9_config
+
+    output = tmp_path / "dist"
+    subprocess.run([sys.executable, str(ROOT / "scripts/build_release.py"),
+                    "--output", str(output)], check=True, capture_output=True)
+    project = tmp_path / "installed"
+    data = project / "data"
+    data.mkdir(parents=True)
+    previous = {}
+    for key, filename in [("8-9", "config.windows.8-9.json"), ("10-11", "config.windows.json")]:
+        profile = project / filename
+        profile.write_text(json.dumps({"course_key": f"python-{key}", "browser_channel": "",
+                                      "module_title": "Модуль 1. Старое название",
+                                      "collection": {"scope_css": "#first"}}), encoding="utf-8")
+        old_bank = data / f"module-conditions-{key}.json"
+        old_bank.write_text("old bank", encoding="utf-8")
+        previous[profile] = profile.read_bytes()
+        previous[old_bank] = old_bank.read_bytes()
+    install_archive(project, output / "mipt-auto-windows-x64.zip", expected_version="0.5.0", run_pip=False)
+    for profile in (create_windows_config(project), create_windows_8_9_config(project)):
+        config = load_config(profile)
+        assert config.module_title == "Модуль 2"
+        assert not config.browser_channel and "scope_css" not in config.collection
+        assert not ModuleConditionBank.for_course(data, config.course_key).records
+    assert all(path.read_bytes() == contents for path, contents in previous.items())

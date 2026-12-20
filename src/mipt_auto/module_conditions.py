@@ -10,8 +10,8 @@ from .models import Task
 
 
 MODULE_BANK_NAMES = {
-    "python-10-11": "module-conditions-10-11.json",
-    "python-8-9": "module-conditions-8-9.json",
+    "python-10-11": "module-2-conditions-10-11.json",
+    "python-8-9": "module-2-conditions-8-9.json",
 }
 
 
@@ -40,19 +40,7 @@ class ModuleConditionBank(ConditionBank):
 
     @classmethod
     def for_course(cls, data_dir: Path, course_key: str) -> "ModuleConditionBank":
-        path = module_bank_path(data_dir, course_key)
-        if path.exists():
-            return cls(path)
-        legacy_path = Path(data_dir) / "module-conditions.json"
-        legacy = cls(legacy_path)
-        bank = cls(path)
-        bank.records = [record.copy() for record in legacy.records
-                        if record["course_key"] == course_key]
-        try:
-            bank._save()
-        except OSError:
-            raise AppError("Не удалось создать базу условий курса; исходный файл сохранён.") from None
-        return bank
+        return cls(module_bank_path(data_dir, course_key))
 
     def __init__(self, path: Path):
         self.path = Path(path)

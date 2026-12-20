@@ -100,6 +100,14 @@ class Portal:
                 if not self.click_known_text(label):
                     manual_step(f"Откройте шаг «{label}» вручную в браузере, затем нажмите Enter: ")
                     self.ensure_origin()
+
+        if self.config.is_python_course:
+            section = one_visible(self.module_section(self.page), "Модуль 2",
+                                  timeout_ms=self.config.navigation_timeout_ms)
+            if section.get_attribute("open") is None:
+                section.locator(":scope > summary").click()
+            self.ensure_origin()
+            return
         module = self.page.get_by_text(self.config.module_title, exact=True)
         try:
             one_visible(module, "модуль")
@@ -116,27 +124,59 @@ class Portal:
             manual_step("Проверьте, что открыт нужный курс и модуль. Enter — прочитать список задач: ")
         self.ensure_origin()
 
+    @staticmethod
+    def module_section(page):
+        """Берём родителя заголовка, чтобы поиск не захватил соседнюю тему или ПА."""
+        heading = re.compile(r"^\s*модуль\s*№?\s*(?:2|II)(?=$|[\s.:,–—-])", re.I)
+        return page.locator("details > summary").filter(has_text=heading, visible=True).locator("..")
+
     def collect_tasks(self, expected_ids: set[str] | None = None, *, progress_ids=frozenset()) -> list[Task]:
         started = time.monotonic()
         self.ensure_origin()
         settings = self.config.collection
-        scope_css = settings.get("scope_css")
-        scope = one_visible(self.page.locator(scope_css), "контейнер модуля") if scope_css else self.page.locator("body")
-        rows = scope.locator(settings.get("row_css") or "a")
-        rows.first.wait_for(state="attached", timeout=30000)
+        if self.config.is_python_course:
+            scope = one_visible(self.module_section(self.page), "Модуль 2")
+            rows = scope.locator("a[href]")
+        else:
+            scope_css = settings.get("scope_css")
+            scope = one_visible(self.page.locator(scope_css), "контейнер модуля") if scope_css else self.page.locator("body")
+            rows = scope.locator(settings.get("row_css") or "a")
+            rows.first.wait_for(state="attached", timeout=30000)
         settle_seconds = settings.get("settle_seconds", 2.0)
         deadline = time.monotonic() + 25
         previous_signature = None
         last_change = time.monotonic()
+        visited_topics = set()
+        listed_topics = set()
         while True:
             if self.control:
                 self.control.check()
+            if self.config.is_python_course:
+                # У части тем ссылки загружаются только после раскрытия.
+                topics = scope.locator("details > summary").filter(has_text=re.compile(r"^\s*тема\s+", re.I))
+                for index, name in enumerate(topics.all_text_contents()):
+                    if name in visited_topics:
+                        continue
+                    topic = topics.nth(index)
+                    if not topic.is_visible():
+                        continue
+                    if topic.locator("..").get_attribute("open") is None:
+                        topic.click()
+                    topic_id = re.match(r"^\s*тема\s+(2\.\d+)\b", name, re.I)
+                    if topic_id:
+                        listed_topics.add(topic_id[1])
+                    visited_topics.add(name)
+                    last_change = time.monotonic()
             # Внутри раскрытого модуля ссылки темы могут быть скрыты её собственным
             # свёрнутым списком. Они остаются валидными задачами того же курса.
-            records = rows.evaluate_all("""(rows, cfg) => {
+            records = rows.evaluate_all(r"""(rows, {cfg, course}) => {
           const visible = e => !!(e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
           return rows.map(row => {
-            const titles = cfg.title_css ? [...row.querySelectorAll(cfg.title_css)] : [row];
+            let titles = cfg.title_css ? [...row.querySelectorAll(cfg.title_css)] : [row];
+            if (course) {
+                const title = titles.find(el => /^\s*Задача\s+\d+\./i.test(el.textContent));
+                titles = [title || row];
+            }
             const links = cfg.link_css ? [...row.querySelectorAll(cfg.link_css)] : [row];
             if (titles.length !== 1 || links.length !== 1) return {invalid:true};
             const markers = Object.entries(cfg.statuses || {}).map(([name, css]) => ({
@@ -148,7 +188,7 @@ class Portal:
               present.length === 1 ? present[0].name : 'unknown';
             return {text:titles[0].textContent, href:links[0].getAttribute('href'), status};
           });
-            }""", settings)
+            }""", {"cfg": settings, "course": self.config.is_python_course})
             tasks = {}
             for record in records:
                 if record.get("invalid"):
@@ -166,6 +206,11 @@ class Portal:
                 except AppError:
                     continue
                 task_id, title = parsed
+                if self.config.is_python_course:
+                    if not task_id.startswith("2."):
+                        continue
+                    if self.config.course_url and not url.startswith(self.config.course_url.rstrip("/") + "/"):
+                        raise AppError(f"Ссылка задачи {task_id} ведёт за пределы выбранного курса.")
                 task = Task(task_id, title, url, record["status"])
                 if task_id in tasks and tasks[task_id] != task:
                     raise AppError("Один ID найден у разных задач. Уточните контейнер модуля.")
@@ -180,17 +225,22 @@ class Portal:
                   last?.scrollIntoView({block:'end'});
                 }""")
             missing = (expected_ids or set()) - tasks.keys()
+            empty_topics = listed_topics - {key.rsplit(".", 1)[0] for key in tasks}
             known = {t.task_id for t in tasks.values() if t.status != "unknown"}
-            if tasks and not missing and progress_ids <= known and now - last_change >= settle_seconds:
+            if tasks and not missing and not empty_topics and progress_ids <= known and now - last_change >= settle_seconds:
                 break
             if now >= deadline:
                 if missing:
                     sample = ", ".join(sorted(missing)[:5])
-                    raise AppError(f"Список задач загрузился не полностью: нет {len(missing)} ID из базы решений "
+                    raise AppError(f"Список задач загрузился не полностью: нет {len(missing)} ожидаемых ID "
                                    f"(например, {sample}). Проверьте открытый модуль курса.")
+                if empty_topics:
+                    self.notify("log", "Темы без доступных ссылок на задачи: " + ", ".join(sorted(empty_topics)))
                 break
             self.page.wait_for_timeout(250)
         if not tasks:
+            if self.config.is_python_course:
+                raise AppError("В модуле 2 не найдены задачи вида 2.1.1. Проверьте доступ к темам и нумерацию на сайте.")
             raise AppError("Задачи не найдены. Раскройте модуль или настройте collection по диагностике.")
         elapsed = time.monotonic() - started
         logging.getLogger("mipt_auto").info("tasks_read=%d collection_seconds=%.3f", len(tasks), elapsed)
@@ -751,7 +801,8 @@ class Portal:
                 control.check()
                 if course.url.rstrip("/") != self.config.course_url.rstrip("/"):
                     return False
-                scope = course.locator(self.config.collection.get("scope_css") or "body")
+                scope = (self.module_section(course) if self.config.is_python_course
+                         else course.locator(self.config.collection.get("scope_css") or "body"))
                 # ПА находится в отдельном разделе за пределами обычного модуля.
                 if task.task_id.isdigit():
                     scope = course.locator("body")

@@ -163,19 +163,20 @@ class RunnerWorker(QThread):
             if opts.mode == "attestation_collect" and opts.task_id and opts.task_id not in {
                     str(number) for number in range(1, 9)}:
                 raise AppError("Номер задачи аттестации должен быть от 1 до 8.")
-            if opts.mode == "module_collect" and opts.task_id and not re.fullmatch(r"\d+(?:\.\d+){2,}", opts.task_id):
-                raise AppError("ID задачи модуля должен выглядеть как 1.1.5.")
+            if opts.mode in {"single", "module_collect"} and opts.task_id and not re.fullmatch(r"2(?:\.\d+){2,}", opts.task_id):
+                raise AppError("ID задачи модуля должен выглядеть как 2.1.5.")
             with demo_server() if opts.mode == "demo" else nullcontext(None) as demo_url:
                 config = demo_config(demo_url, "chrome") if demo_url else load_config(opts.config_path)
                 if opts.mode in {"execute", "single", "attestation_run"} and not config.execution:
                     raise AppError("Профиль отправки ещё не проверен. Навигация доступна в режиме просмотра.")
                 if demo_url:
                     library = SolutionLibrary([
-                        Solution("demo", "1.1.1", "Приветствие стенда", "print('Привет, стенд!')\n"),
-                        Solution("demo", "1.1.3", "Эхо тестирующей системы", "text = input()\nprint(text)\n"),
+                        Solution("demo", "2.1.1", "Приветствие стенда", "print('Привет, стенд!')\n"),
+                        Solution("demo", "2.1.3", "Эхо тестирующей системы", "text = input()\nprint(text)\n"),
                     ])
                 else:
-                    library = SolutionLibrary.from_file(opts.solutions_path) if opts.mode in {"execute", "single"} else None
+                    library = (SolutionLibrary.for_module(opts.solutions_path, config.course_key)
+                               if opts.mode in {"execute", "single"} else None)
                 timing = (TimingPolicy(0, 0, post_input_min_seconds=0, post_input_max_seconds=0)
                           if demo_url and opts.fast_demo else opts.timing)
                 condition_bank = (ConditionBank.for_course(opts.data_dir, config.course_key)
@@ -216,7 +217,7 @@ class RunnerWorker(QThread):
                             )
                             until_target = opts.until_target and opts.mode == "execute"
                             required_ids = None
-                            if opts.mode == "single":
+                            if opts.mode in {"single", "module_collect"} and opts.task_id:
                                 required_ids = {opts.task_id}
                             elif opts.mode == "execute" and not until_target:
                                 required_ids = {key for course, key in library.entries if course == config.course_key}
@@ -224,15 +225,17 @@ class RunnerWorker(QThread):
                             progress = None
                             try:
                                 portal.navigate(self.course_unavailable)
-                                module_tasks = portal.collect_tasks(expected_ids=required_ids,
-                                                                    progress_ids=MANDATORY_IDS if not demo_url else set())
+                                module_tasks = portal.collect_tasks(
+                                    expected_ids=required_ids,
+                                    progress_ids=MANDATORY_IDS if until_target else frozenset(),
+                                )
                             except Cancelled:
                                 raise
                             except (AppError, PlaywrightError):
                                 if opts.mode not in {"attestation_collect", "attestation_run"}:
                                     raise
                                 self.report_event("log", "Не удалось прочитать прогресс модуля перед аттестацией.")
-                            if not demo_url and module_tasks:
+                            if not demo_url and module_tasks and opts.mode != "module_collect":
                                 progress = MandatoryProgress.from_tasks(module_tasks)
                                 self.report_event("mandatory", progress.label)
                             if opts.mode == "attestation_run":
@@ -262,7 +265,7 @@ class RunnerWorker(QThread):
                                     tasks = collector.collect_tasks()
                                 else:
                                     collector = ModuleConditionCollector(
-                                        portal, opts.data_dir / "module-diagnostic.json")
+                                        portal, opts.data_dir / "module-2-diagnostic.json")
                                     tasks = module_tasks
                                 if opts.task_id:
                                     tasks = [task for task in tasks if task.task_id == opts.task_id]
@@ -306,7 +309,7 @@ class RunnerWorker(QThread):
                                                     f"отпечаток {record.fingerprint[:12]}.")
                                 if opts.mode == "module_collect" and all(
                                         condition_bank.has(config.course_key, task.task_id) for task in tasks):
-                                    self.event.emit("log", "Все найденные задачи курса уже собраны. "
+                                    self.event.emit("log", "Все выбранные задачи модуля 2 собраны. "
                                                     "Остальные аккаунты не нужны.")
                                     break
                                 continue
